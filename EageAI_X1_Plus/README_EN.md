@@ -7,7 +7,7 @@ This directory provides the model function test suite for the iOnevision X1 Plus
 | File or Directory | Description |
 |---|---|
 | `cv75_1080p_model_suite.tar.gz` | CV75 1080p model test suite, including single-model and dual-model examples, runtime scripts, video resources, RTSP programs, and recording programs. |
-| `imx678_lcd/` | Example for quickly displaying the IMX678 sensor image on an LCD. |
+| `lcd_vout_example/` | Example for quickly displaying the IMX678 sensor image on an LCD. |
 | `README.md` | Chinese documentation. |
 | `README_EN.md` | English documentation. |
 
@@ -126,7 +126,7 @@ Each model directory also provides `README_zh.md` and `README_en.md`. Startup, v
 
 ## 5. IMX678 LCD Display Example
 
-`imx678_lcd/` provides a quick example for displaying the IMX678 sensor image on an LCD.
+`lcd_vout_example/` provides a quick example for displaying the IMX678 sensor image on an LCD.
 
 It includes:
 
@@ -139,7 +139,7 @@ Refer to Chapter 5 of the *iOnevision X1 Plus Quick Start Manual* for LCD and se
 For initialization, LCD verification, IMX678 startup, and image display procedures, read:
 
 ```text
-imx678_lcd/README_EN.md
+lcd_vout_example/README_EN.md
 ```
 
 ## 6. Notes

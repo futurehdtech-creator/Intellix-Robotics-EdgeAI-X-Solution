@@ -6,7 +6,7 @@ This directory provides the model function test suite for the EdgeAI X1 Plus (CV
 
 | File or Directory | Description |
 |---|---|
-| `cv75_1080p_model_suite.tar.gz` | CV75 1080p model test suite, including single-model and dual-model examples, runtime scripts, video resources, RTSP programs, and recording programs. |
+| `ai_examples` | ai model test suite, including single-model and dual-model examples, runtime scripts, video resources, RTSP programs, and recording programs. |
 | `lcd_vout_example/` | Example for quickly displaying the IMX678 sensor image on an LCD. |
 | `README.md` | Chinese documentation. |
 | `README_EN.md` | English documentation. |

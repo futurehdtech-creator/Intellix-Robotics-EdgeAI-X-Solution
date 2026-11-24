@@ -6,7 +6,7 @@
 
 | 文件或目录 | 说明 |
 |---|---|
-| `cv75_1080p_model_suite.tar.gz` | CV75 1080p模型功能测试套件，包含单路模型、双路模型、运行脚本、视频资源以及RTSP和录像程序。 |
+| `ai_examples` | 模型功能测试套件，包含单路模型、双路模型、运行脚本、视频资源以及RTSP和录像程序。 |
 | `lcd_vout_example/` | 将IMX678 Sensor画面快速显示到LCD的示例。 |
 | `README.md` | 本说明文档。 |
 | `README_EN.md` | 对应的英文说明文档。 |

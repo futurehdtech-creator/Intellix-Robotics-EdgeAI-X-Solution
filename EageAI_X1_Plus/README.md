@@ -9,6 +9,7 @@
 | `cv75_1080p_model_suite.tar.gz` | CV75 1080p模型功能测试套件，包含单路模型、双路模型、运行脚本、视频资源以及RTSP和录像程序。 |
 | `imx678_lcd/` | 将IMX678 Sensor画面快速显示到LCD的示例。 |
 | `Readme.md` | 本说明文档。 |
+| `README_EN.md` | 对应的英文说明文档。 |
 
 ## 2 默认板卡信息
 
@@ -139,6 +140,12 @@ LCD和Sensor的硬件连接请参考《iOnevision_X1_Plus快速使用手册》�
 
 ```text
 imx678_lcd/Readme.md
+```
+
+英文说明为：
+
+```text
+imx678_lcd/README_EN.md
 ```
 
 ## 6 注意事项

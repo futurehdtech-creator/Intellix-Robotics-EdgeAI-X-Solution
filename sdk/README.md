@@ -1,9 +1,9 @@
 ```
-# iOnevision X1 Plus 应用开发SDK说明
+# EdgeAI X1 Plus 应用开发SDK说明
 
-本目录提供iOnevision X1 Plus应用程序开发所需的交叉编译工具链、AI应用示例和视频应用示例。用户可以在x86_64 Linux系统中编译程序，再将生成的AArch64程序复制到iOnevision X1 Plus板卡运行。
+本目录提供EdgeAI X1 Plus应用程序开发所需的交叉编译工具链、AI应用示例和视频应用示例。用户可以在x86_64 Linux系统中编译程序，再将生成的AArch64程序复制到EdgeAI X1 Plus板卡运行。
 
-iOnevision X1 Plus应用程序交叉编译工具链安装包，主要包含：
+EdgeAI X1 Plus应用程序交叉编译工具链安装包，主要包含：
 
 - AArch64交叉编译器；
 - EazyAI相关库；
@@ -16,7 +16,7 @@ iOnevision X1 Plus应用程序交叉编译工具链安装包，主要包含：
 
 ### amba_gst_helper.zip
 
-iOnevision X1 Plus视频应用开发组件，封装了部分常用GStreamer视频处理流程，主要包含：
+EdgeAI X1 Plus视频应用开发组件，封装了部分常用GStreamer视频处理流程，主要包含：
 
 - `amba_gst_helper`公开头文件；
 - 视频处理组件源码；
@@ -33,7 +33,7 @@ iOnevision X1 Plus视频应用开发组件，封装了部分常用GStreamer视�
 
 ### eazyai.rar
 
-iOnevision X1 Plus AI应用开发组件，主要包含：
+EdgeAI X1 Plus AI应用开发组件，主要包含：
 
 - EazyAI应用示例源码；
 - AI模型输入与预处理代码；
@@ -47,6 +47,6 @@ iOnevision X1 Plus AI应用开发组件，主要包含：
 
 ## 使用范围说明
 
-本目录提供的是iOnevision X1 Plus应用开发SDK，主要用于AI推理、视频处理、RTSP推流、录像和用户应用开发。
+本目录提供的是EdgeAI X1 Plus应用开发SDK，主要用于AI推理、视频处理、RTSP推流、录像和用户应用开发。
 
-本SDK不包含完整系统镜像构建、Linux内核编译、设备树修改及Sensor内核驱动开发环境。具体编译和使用方法可参考《iOnevision X1 Plus快速使用手册》的应用开发相关章节。
+本SDK不包含完整系统镜像构建、Linux内核编译、设备树修改及Sensor内核驱动开发环境。具体编译和使用方法可参考《EdgeAI X1 Plus快速使用手册》的应用开发相关章节。

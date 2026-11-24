@@ -1,18 +1,18 @@
-# iOnevision X1 Plus Application Development SDK
+# EdgeAI X1 Plus Application Development SDK
 
-This directory provides the cross-compilation toolchain, AI application examples, and video application examples required for iOnevision X1 Plus application development. Applications can be compiled on an x86_64 Linux system and copied to the iOnevision X1 Plus board for execution.
+This directory provides the cross-compilation toolchain, AI application examples, and video application examples required for EdgeAI X1 Plus application development. Applications can be compiled on an x86_64 Linux system and copied to the EdgeAI X1 Plus board for execution.
 
-The iOnevision X1 Plus application cross-compilation toolchain package includes:
+The EdgeAI X1 Plus application cross-compilation toolchain package includes:
 
 - AArch64 cross compiler
 - EazyAI libraries
 - amba_gst_helper libraries
 
-See Chapter 4 of the *iOnevision X1 Plus Quick Start Manual* for installation and usage instructions.
+See Chapter 4 of the *EdgeAI X1 Plus Quick Start Manual* for installation and usage instructions.
 
 ## amba_gst_helper.zip
 
-The iOnevision X1 Plus video application development component encapsulates common GStreamer video processing workflows and includes:
+The EdgeAI X1 Plus video application development component encapsulates common GStreamer video processing workflows and includes:
 
 - Public `amba_gst_helper` headers
 - Video processing component source code
@@ -27,7 +27,7 @@ This component is suitable for developing RTSP streaming, recording, playback, v
 
 ## eazyai.rar
 
-The iOnevision X1 Plus AI application development component includes:
+The EdgeAI X1 Plus AI application development component includes:
 
 - EazyAI application source code
 - AI model input and preprocessing code
@@ -41,6 +41,6 @@ This component is suitable for object detection, object tracking, image segmenta
 
 ## Usage Scope
 
-This directory provides the iOnevision X1 Plus application development SDK, primarily for AI inference, video processing, RTSP streaming, recording, and user application development.
+This directory provides the EdgeAI X1 Plus application development SDK, primarily for AI inference, video processing, RTSP streaming, recording, and user application development.
 
-The SDK does not include a complete system image build environment, Linux kernel compilation, device tree modification, or Sensor kernel driver development. Refer to the application development chapters in the *iOnevision X1 Plus Quick Start Manual* for build and usage instructions.
+The SDK does not include a complete system image build environment, Linux kernel compilation, device tree modification, or Sensor kernel driver development. Refer to the application development chapters in the *EdgeAI X1 Plus Quick Start Manual* for build and usage instructions.

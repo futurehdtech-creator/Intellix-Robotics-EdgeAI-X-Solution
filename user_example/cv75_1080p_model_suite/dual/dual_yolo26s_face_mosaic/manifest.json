@@ -1,0 +1,54 @@
+{
+  "model_id": "yolo26s_face_mosaic_416",
+  "target": "cv75",
+  "video_input": [
+    1920,
+    1080
+  ],
+  "video_output": [
+    1920,
+    1080
+  ],
+  "camera_count": 2,
+  "fps": 30,
+  "inference_size": [
+    416,
+    416
+  ],
+  "input_name": "images",
+  "input_dtype": "uint8",
+  "input_color": "RGB planar",
+  "precision": "FP16 activations/coefficients requested",
+  "outputs": {
+    "faces": [
+      1,
+      1,
+      3549,
+      5
+    ]
+  },
+  "model_sha256": "dcb39deb778b330be93bd23129c3ce6dbd0da02288af298409d6cef6ae5bfd29",
+  "model_source": "deploy/deploy_cv75/build/models/face_s/yolo26s_face_416_cv75_fp16/cv75/cv75_cavalry_yolo26s_face_416_cv75_fp16/cv75_cavalry3.0.4_yolo26s_face_416_cv75_fp16.bin",
+  "camera_initialization": "attach by default; optional explicit resource takeover",
+  "cv75_board_tested": false,
+  "min_glibc": "2.38",
+  "cpu_baseline": "ARMv8-A",
+  "driver_libraries_from_board": [
+    "libnnctrl.so.3",
+    "libvproc.so.3",
+    "libcavalry_mem.so.0"
+  ],
+  "efm_abi_note": "DSPv6 libiav_efm built from cv72_gage SDK output; CV75 ABI verification pending",
+  "case": "dual_yolo26s_face_mosaic",
+  "mapping": [
+    {
+      "canvas": 0,
+      "stream": 0
+    },
+    {
+      "canvas": 1,
+      "stream": 1
+    }
+  ],
+  "topology": "one face-mask process; independent per-camera tensors and same-frame masks; two EFM outputs"
+}

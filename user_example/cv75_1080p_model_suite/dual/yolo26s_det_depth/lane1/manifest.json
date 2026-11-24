@@ -1,0 +1,42 @@
+{
+  "model_id": "depth_anything_vits14_224",
+  "target": "cv75",
+  "video_input": [
+    1920,
+    1080
+  ],
+  "video_output": [
+    1920,
+    1080
+  ],
+  "camera_count": 1,
+  "fps": 30,
+  "inference_size": [
+    224,
+    224
+  ],
+  "input_name": "image",
+  "input_dtype": "uint8",
+  "input_color": "RGB planar",
+  "precision": "existing CV75 conversion; see cavalry_info.txt",
+  "outputs": {
+    "depth": [
+      1,
+      1,
+      224,
+      224
+    ]
+  },
+  "model_sha256": "27153e592ec9cd048de4822f1e18df986b656298d1d45ec21027c265d1613e62",
+  "model_source": "deploy/depth_anything_vits14_224_cv72_cv75/06_board_packages/cv75_depth_anything_vits14_224/cavalry/cv75_cavalry3.0.4_onnx_depth_anything.bin",
+  "camera_initialization": "attach by default; optional explicit resource takeover",
+  "cv75_board_tested": false,
+  "min_glibc": "2.38",
+  "cpu_baseline": "ARMv8-A",
+  "driver_libraries_from_board": [
+    "libnnctrl.so.3",
+    "libvproc.so.3",
+    "libcavalry_mem.so.0"
+  ],
+  "efm_abi_note": null
+}

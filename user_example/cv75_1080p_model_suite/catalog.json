@@ -1,0 +1,29 @@
+{
+  "target": "cv75",
+  "date": "2026-11-02",
+  "video_size": [
+    1920,
+    1080
+  ],
+  "video_fps": 30,
+  "board_tested": false,
+  "single": [
+    "yolo26s_det_track_416",
+    "yolo26n_det_track_416",
+    "yolo26s_pose_416",
+    "yolo26n_pose_416",
+    "yolo26s_face_mosaic_416",
+    "yolov8n_face_mosaic_416",
+    "yolo26s_seg_416",
+    "depth_anything_vits14_224"
+  ],
+  "dual": [
+    "dual_yolo26n_det",
+    "dual_yolo26s_det",
+    "dual_yolo26s_face_mosaic",
+    "dual_yolo26s_pose",
+    "yolo26s_det_depth",
+    "yolo26s_det_seg",
+    "yolo26s_det_pose"
+  ]
+}

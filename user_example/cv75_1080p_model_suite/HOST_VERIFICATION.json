@@ -1,0 +1,212 @@
+{
+  "status": "PASS",
+  "board_tested": false,
+  "single_count": 8,
+  "dual_count": 7,
+  "video_size": [
+    1920,
+    1080
+  ],
+  "audited_elf_isa_count": 20,
+  "checks": [
+    "file hashes",
+    "AArch64 ELF",
+    "dynamic dependency closure",
+    "EazyAI symbol availability",
+    "no unconditional LDAPR/DOT in applications/EazyAI",
+    "POSIX shell syntax",
+    "1080p video manifests/resources",
+    "no out-of-package symlinks"
+  ],
+  "not_tested": [
+    "CV75 model execution",
+    "IAV/EFM ABI",
+    "preview",
+    "RTSP",
+    "accuracy",
+    "FPS",
+    "long-running stability"
+  ],
+  "packages": [
+    {
+      "package": "single/depth_anything_vits14_224",
+      "system_dependencies": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libcavalry_mem.so.0",
+        "libm.so.6",
+        "libnnctrl.so.3",
+        "libvproc.so.3"
+      ],
+      "status": "host_static_passed"
+    },
+    {
+      "package": "single/yolo26n_det_track_416",
+      "system_dependencies": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libcavalry_mem.so.0",
+        "libm.so.6",
+        "libnnctrl.so.3",
+        "libvproc.so.3"
+      ],
+      "status": "host_static_passed"
+    },
+    {
+      "package": "single/yolo26n_pose_416",
+      "system_dependencies": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libcavalry_mem.so.0",
+        "libm.so.6",
+        "libnnctrl.so.3",
+        "libvproc.so.3"
+      ],
+      "status": "host_static_passed"
+    },
+    {
+      "package": "single/yolo26s_det_track_416",
+      "system_dependencies": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libcavalry_mem.so.0",
+        "libm.so.6",
+        "libnnctrl.so.3",
+        "libvproc.so.3"
+      ],
+      "status": "host_static_passed"
+    },
+    {
+      "package": "single/yolo26s_face_mosaic_416",
+      "system_dependencies": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libcavalry_mem.so.0",
+        "libm.so.6",
+        "libnnctrl.so.3",
+        "libvproc.so.3"
+      ],
+      "status": "host_static_passed"
+    },
+    {
+      "package": "single/yolo26s_pose_416",
+      "system_dependencies": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libcavalry_mem.so.0",
+        "libm.so.6",
+        "libnnctrl.so.3",
+        "libvproc.so.3"
+      ],
+      "status": "host_static_passed"
+    },
+    {
+      "package": "single/yolo26s_seg_416",
+      "system_dependencies": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libcavalry_mem.so.0",
+        "libm.so.6",
+        "libnnctrl.so.3",
+        "libvproc.so.3"
+      ],
+      "status": "host_static_passed"
+    },
+    {
+      "package": "single/yolov8n_face_mosaic_416",
+      "system_dependencies": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libcavalry_mem.so.0",
+        "libm.so.6",
+        "libnnctrl.so.3",
+        "libvproc.so.3"
+      ],
+      "status": "host_static_passed"
+    },
+    {
+      "package": "dual/dual_yolo26n_det",
+      "system_dependencies": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libcavalry_mem.so.0",
+        "libm.so.6",
+        "libnnctrl.so.3",
+        "libvproc.so.3"
+      ],
+      "status": "host_static_passed"
+    },
+    {
+      "package": "dual/dual_yolo26s_det",
+      "system_dependencies": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libcavalry_mem.so.0",
+        "libm.so.6",
+        "libnnctrl.so.3",
+        "libvproc.so.3"
+      ],
+      "status": "host_static_passed"
+    },
+    {
+      "package": "dual/dual_yolo26s_face_mosaic",
+      "system_dependencies": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libcavalry_mem.so.0",
+        "libm.so.6",
+        "libnnctrl.so.3",
+        "libvproc.so.3"
+      ],
+      "status": "host_static_passed"
+    },
+    {
+      "package": "dual/dual_yolo26s_pose",
+      "system_dependencies": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libcavalry_mem.so.0",
+        "libm.so.6",
+        "libnnctrl.so.3",
+        "libvproc.so.3"
+      ],
+      "status": "host_static_passed"
+    },
+    {
+      "package": "dual/yolo26s_det_depth",
+      "system_dependencies": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libcavalry_mem.so.0",
+        "libm.so.6",
+        "libnnctrl.so.3",
+        "libvproc.so.3"
+      ],
+      "status": "host_static_passed"
+    },
+    {
+      "package": "dual/yolo26s_det_pose",
+      "system_dependencies": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libcavalry_mem.so.0",
+        "libm.so.6",
+        "libnnctrl.so.3",
+        "libvproc.so.3"
+      ],
+      "status": "host_static_passed"
+    },
+    {
+      "package": "dual/yolo26s_det_seg",
+      "system_dependencies": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libcavalry_mem.so.0",
+        "libm.so.6",
+        "libnnctrl.so.3",
+        "libvproc.so.3"
+      ],
+      "status": "host_static_passed"
+    }
+  ]
+}

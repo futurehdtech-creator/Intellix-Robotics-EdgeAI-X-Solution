@@ -1,0 +1,42 @@
+{
+  "model_id": "yolov8n_face_mosaic_416",
+  "target": "cv75",
+  "video_input": [
+    1920,
+    1080
+  ],
+  "video_output": [
+    1920,
+    1080
+  ],
+  "camera_count": 1,
+  "fps": 30,
+  "inference_size": [
+    416,
+    416
+  ],
+  "input_name": "images",
+  "input_dtype": "uint8",
+  "input_color": "RGB planar",
+  "precision": "FP16 activations/coefficients requested",
+  "outputs": {
+    "faces": [
+      1,
+      1,
+      3549,
+      5
+    ]
+  },
+  "model_sha256": "986697a262091e9ac6c9549254d645be7b3782319a81647e57c7ee7a411be40e",
+  "model_source": "deploy/deploy_cv75/build/models/face_n/yolov8n_face_416_cv75_fp16/cv75/cv75_cavalry_yolov8n_face_416_cv75_fp16/cv75_cavalry3.0.4_yolov8n_face_416_cv75_fp16.bin",
+  "camera_initialization": "attach by default; optional explicit resource takeover",
+  "cv75_board_tested": false,
+  "min_glibc": "2.38",
+  "cpu_baseline": "ARMv8-A",
+  "driver_libraries_from_board": [
+    "libnnctrl.so.3",
+    "libvproc.so.3",
+    "libcavalry_mem.so.0"
+  ],
+  "efm_abi_note": "DSPv6 libiav_efm built from cv72_gage SDK output; CV75 ABI verification pending"
+}

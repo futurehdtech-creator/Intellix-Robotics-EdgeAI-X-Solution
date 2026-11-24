@@ -1,0 +1,42 @@
+{
+  "model_id": "yolo26s_pose_416",
+  "target": "cv75",
+  "video_input": [
+    1920,
+    1080
+  ],
+  "video_output": [
+    1920,
+    1080
+  ],
+  "camera_count": 1,
+  "fps": 30,
+  "inference_size": [
+    416,
+    416
+  ],
+  "input_name": "images",
+  "input_dtype": "uint8",
+  "input_color": "RGB planar",
+  "precision": "FP16 activations/coefficients requested",
+  "outputs": {
+    "output0": [
+      1,
+      1,
+      300,
+      57
+    ]
+  },
+  "model_sha256": "c36fdcf903154dbdd8fc322f76b7bc7e4c05f5db4f2f0ce15e2cd8aedf7e6c83",
+  "model_source": "deploy/deploy_cv75/build/models/pose_s/yolo26s_pose_416_cv75_fp16/cv75/cv75_cavalry_yolo26s_pose_416_cv75_fp16/cv75_cavalry3.0.4_yolo26s_pose_416_cv75_fp16.bin",
+  "camera_initialization": "attach by default; optional explicit resource takeover",
+  "cv75_board_tested": false,
+  "min_glibc": "2.38",
+  "cpu_baseline": "ARMv8-A",
+  "driver_libraries_from_board": [
+    "libnnctrl.so.3",
+    "libvproc.so.3",
+    "libcavalry_mem.so.0"
+  ],
+  "efm_abi_note": null
+}

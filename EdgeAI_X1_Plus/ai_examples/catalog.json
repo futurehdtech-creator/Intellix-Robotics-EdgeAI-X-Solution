@@ -18,10 +18,10 @@
     "depth_anything_vits14_224"
   ],
   "dual": [
-    "dual_yolo26n_det",
-    "dual_yolo26s_det",
-    "dual_yolo26s_face_mosaic",
-    "dual_yolo26s_pose",
+    "yolo26n_det_det",
+    "yolo26s_det_det",
+    "yolo26s_face_mosaic",
+    "yolo26s_pose_pose",
     "yolo26s_det_depth",
     "yolo26s_det_seg",
     "yolo26s_det_pose"

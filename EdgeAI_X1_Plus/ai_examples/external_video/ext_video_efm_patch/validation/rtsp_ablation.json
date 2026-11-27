@@ -1,0 +1,26 @@
+{
+  "passed": true,
+  "scope": "controlled local RTSP; single-setting ablation, no board",
+  "records": [
+    {
+      "reader": "legacy",
+      "frames": 120,
+      "non_reference_frames": 118,
+      "first_reference_frame": 10,
+      "bad_after_recovery_grace": 105,
+      "proxy_dropped": 0,
+      "source_change": "unchanged v1.7"
+    },
+    {
+      "reader": "drop_disabled_only",
+      "frames": 120,
+      "non_reference_frames": 9,
+      "first_reference_frame": 9,
+      "bad_after_recovery_grace": 0,
+      "proxy_dropped": 0,
+      "source_change": "only drop-on-latency TRUE->FALSE"
+    }
+  ],
+  "legacy_header_sha256": "3a965facf92f4decdcb910f34a4fc36308899d9c717b83eeb95683e2b826a595",
+  "variant_header_sha256": "e18e59bdab53f86bde2d5c0be11c42e06cd04d57d173a8d1afbc1cb3d834c619"
+}

@@ -39,7 +39,7 @@
     "libcavalry_mem.so.0"
   ],
   "efm_abi_note": "DSPv6 libiav_efm built from cv72_gage SDK output; CV75 ABI verification pending",
-  "case": "dual_yolo26s_face_mosaic",
+  "case": "yolo26s_face_mosaic",
   "mapping": [
     {
       "canvas": 0,

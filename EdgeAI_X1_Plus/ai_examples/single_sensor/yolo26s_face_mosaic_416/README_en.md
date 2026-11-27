@@ -1,160 +1,222 @@
-﻿# yolo26s_face_mosaic_416 YOLO26s face detection and mosaic
+# YOLO26s Face Detection and Mosaic
 
-## 1 Overview
+## 1. Model Description
 
-This model detects faces, applies mosaic to the NV12 image and re-encodes the processed image through EFM. The model processes the 1080p IMX662 image.
+This example uses the YOLO26s face-detection model to detect faces in a single camera feed on the EdgeAI X1 Plus development board and applies mosaic processing to detected regions through the EFM video pipeline.
 
-Face cases require the dedicated EFM procedure and cannot use the ordinary single- or dual-lane launcher.
+This function demonstrates real-time face-region masking and must not be regarded as an absolute anonymization solution. Missed detections, occlusion, profile faces, motion blur, or video-pipeline failures may leave some faces unobscured. Thorough validation against actual business requirements is required.
 
-## 2 Deployment and first-time permissions
+## 2. Model Directory
 
-Extract the complete suite to `/sdcard/mmcblk0p7/suite_test`. Verify the model directory first:
-
-```sh
-ssh root@10.0.0.2
-ls -ld /sdcard/mmcblk0p7/suite_test/single/yolo26s_face_mosaic_416
+```text
+<repository-clone-directory>/EdgeAI_X1_Plus/ai_examples/single_sensor/yolo26s_face_mosaic_416
 ```
 
-After the first extraction or after replacing files, run:
+This model uses a dedicated EFM pipeline. It cannot use the normal single-camera entry point `extensions/run_rtsp_record_ai.sh` and cannot run at the same time as normal OSD, dual-camera, or external-video EFM pipelines.
+
+## 3. Prerequisites
+
+### 3.1 Hardware and Environment Requirements
+
+- EdgeAI X1 Plus development board;
+- A correctly connected camera;
+- Available `/dev/iav` and `/dev/cavalry` devices;
+- A computer with network access to the board and VLC or FFmpeg installed;
+- No other function currently using EFM or the video-memory partitions.
+
+### 3.2 Set Paths
 
 ```sh
-cd /sdcard/mmcblk0p7/suite_test
-chmod +x extensions/*.sh
-chmod +x board_support/bin/* board_support/scripts/*.sh
-find single/yolo26s_face_mosaic_416 -type f -name "*.sh" -exec chmod +x {} \;
-chmod +x single/yolo26s_face_mosaic_416/bin/*
+REPOSITORY_ROOT=/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution
+AI_EXAMPLES_ROOT="$REPOSITORY_ROOT/EdgeAI_X1_Plus/ai_examples"
+MODEL_ROOT="$AI_EXAMPLES_ROOT/single_sensor/yolo26s_face_mosaic_416"
+STATE_ROOT=/sdcard/mmcblk0p7/intellix-edgeai-data
+
+export REPOSITORY_ROOT AI_EXAMPLES_ROOT MODEL_ROOT STATE_ROOT
+
+mkdir -p "$STATE_ROOT/logs" "$STATE_ROOT/output"
+test -d "$MODEL_ROOT" && echo "model directory OK"
 ```
 
-## 3 Initialize and start
+If the repository is located elsewhere, change only `REPOSITORY_ROOT`.
 
-Run the following steps in order. Reboot the board first:
+### 3.3 Set Execute Permissions
 
 ```sh
-sync && reboot
+find "$MODEL_ROOT" -type f -name '*.sh' -exec chmod 755 {} +
+find "$MODEL_ROOT/bin" -type f -exec chmod 755 {} +
+find "$MODEL_ROOT/tools" -type f -exec chmod 755 {} +
+find "$AI_EXAMPLES_ROOT/extensions/board_support/bin" -type f -exec chmod 755 {} +
+find "$AI_EXAMPLES_ROOT/extensions/board_support/scripts" \
+  -type f -name '*.sh' -exec chmod 755 {} +
 ```
 
-After the board finishes booting, reconnect from the PC:
+## 4. Start the Model
+
+Run from a clean startup state. If the board previously ran another video function, stop the related processes and reboot the board, then set the variables from Section 3.2 again.
+
+First initialize the sensor configuration and 3A service already validated for the board. The following commands apply to an IMX678 + IMX662 configuration. If the actual hardware differs, use the sensor initialization parameters in the device delivery documentation instead of copying these commands directly:
 
 ```sh
-ssh root@10.0.0.2
-```
-
-Initialize both sensors:
-
-```sh
-cd /sdcard/mmcblk0p7
 init.sh --na
 test_aaa_service -a &
-sleep 1
-modprobe imx678_mipi vinc_id=0 addr=0x1a bus_id=3 lane=4
-modprobe imx662_mipi vinc_id=4 addr=0x1a bus_id=0
+
+modprobe imx678_mipi \
+  vinc_id=0 addr=0x1a bus_id=3 lane=4
+
+modprobe imx662_mipi \
+  vinc_id=4 addr=0x1a bus_id=0
 ```
 
-Allocate 64 MB OVERLAY and 32 MB USR memory, then verify the partitions:
+Check the service and drivers:
 
 ```sh
-test_encode --idle --nopreview
-sleep 1
-test_mempart -m 4 -f ; test_mempart -m 4 -s 0x04000000 -S
-test_mempart -m 2 -s 0x02000000
-grep -E "IAV_PART_(OVERLAY|USR)" /proc/ambarella/cma
+ps | grep '[t]est_aaa_service'
+lsmod | grep -E 'imx678_mipi|imx662_mipi'
 ```
 
-Expected: OVERLAY is 65536 KB and USR is 32768 KB.
-
-Take over the EFM resource and start the application:
+Run the model environment check and prepare the video resources:
 
 ```sh
-cd /sdcard/mmcblk0p7/suite_test/single/yolo26s_face_mosaic_416
-RESOURCE_CFG=./resources/video_4k_vin_1080p_efm.lua RAW_PASSTHROUGH=1 ./prepare_video.sh --takeover
-export FACE_CONFIG=./config/face_4k_vin.ini
-nohup env OUTPUT_DIR=/sdcard/mmcblk0p7/suite_test/ai_out ./run.sh live > /sdcard/mmcblk0p7/suite_test/logs/ai_face_s.log 2>&1 &
-sleep 15
-grep -E "SOURCE|LIVE" /sdcard/mmcblk0p7/suite_test/logs/ai_face_s.log | tail -4
+"$MODEL_ROOT/preflight.sh" live
+"$MODEL_ROOT/prepare_video.sh" --takeover
 ```
 
-Expected: SOURCE shows manual_feed=1; LIVE frames increase and face counts are reported.
-
-Start the board RTSP service:
+Start the face-mosaic model:
 
 ```sh
-rtsp_server &
-sleep 3
+nohup "$MODEL_ROOT/run.sh" live \
+  > "$STATE_ROOT/logs/ai_face_s.log" 2>&1 &
+
+echo $! > "$STATE_ROOT/yolo26s_face_mosaic_416.pid"
 ```
 
-## 4 View the result
+If the model package requires `rtsp_server` to be started separately, start it through the model's existing launcher or the method provided by the board environment. Do not run normal single-camera, dual-camera, or external-video EFM functions at the same time.
 
-Method 1: start VLC from Windows Command Prompt:
+## 5. View AI Results
 
-```cmd
-vlc.exe --rtsp-tcp "rtsp://10.0.0.2/stream2"
+Assuming that the board IP address is `10.0.0.2`, EFM output is normally available at:
+
+```text
+rtsp://10.0.0.2/stream2
 ```
 
-Method 2: in VLC, select **Media > Open Network Stream** and open the RTSP URL(s) above.
+### 5.1 VLC Graphical Interface
 
-Expected result: normal video with mosaic over detected faces.
+In VLC, select **Media > Open Network Stream** and enter the URL above.
 
-## 5 Windows preparation: install FFmpeg (first use only)
-
-EFM face streams are recorded with FFmpeg on the Windows PC. If PowerShell reports that `ffmpeg` is not recognized, FFmpeg is not installed or its directory is not in PATH.
-
-Run in Windows PowerShell:
-
-```powershell
-winget install --id Gyan.FFmpeg --exact
-```
-
-After installation, close PowerShell, open a new window, and verify:
-
-```powershell
-ffmpeg -version
-```
-
-If `winget` is unavailable, obtain a Windows build from the [official FFmpeg download page](https://ffmpeg.org/download.html). Add the extracted `bin` directory containing `ffmpeg.exe` to PATH, or invoke `ffmpeg.exe` by its full path.
-
-> Install FFmpeg only once on the Windows PC. Do not install it on the CV75 board.
-
-## 6 Recording
-
-Confirm that VLC can open the RTSP stream before recording. Create the output directory first:
-
-```powershell
-New-Item -ItemType Directory -Force "F:\ionevision\records"
-```
-
-```powershell
-ffmpeg -rtsp_transport tcp -i "rtsp://10.0.0.2/stream2" -c copy -t 60 "F:\ionevision\records\face.mp4"
-```
-
-- Write the URL as `rtsp://`, not `rtsp\://`.
-- Do not append a backslash after the output file name.
-- `-t 60` records for 60 seconds and may be changed.
-- `-c copy` saves the encoded RTSP stream without re-encoding it on the PC.
-
-
-## 7 Stop
+### 5.2 VLC Command Line
 
 ```sh
-pkill -9 -f face_mask_efm
-pkill -9 -f rtsp_server
+vlc --rtsp-tcp "rtsp://10.0.0.2/stream2"
 ```
 
-## 8 Technical notes
+The normal display should show mosaic blocks over face regions. Results are affected by face size, angle, occlusion, lighting, and motion blur.
 
-- EFM modifies and re-encodes processed images and cannot be mixed with the ordinary OSD video path.
-- The same encoder stream cannot be occupied by multiple EFM feeders.
-- Face size, angle, occlusion, motion blur and lighting affect mosaic coverage.
-- Mosaic is not an absolute or irreversible anonymity guarantee.
+## 6. Recordings, Logs, and Output
 
-## 9 Troubleshooting
+### 6.1 Record on the Computer
 
-- No video: verify EFM takeover and the rtsp_server process.
-- Video without mosaic: inspect the face log and confirm frames/faces are updating.
-- Resource allocation failure: stop old AI/EFM processes and restart the board as described in this document.
+This dedicated EFM pipeline does not currently use the normal single-camera loop recording on the board. Use FFmpeg on a computer to save the RTSP output:
 
-## 10 Related files
+```powershell
+ffmpeg `
+  -rtsp_transport tcp `
+  -i "rtsp://10.0.0.2/stream2" `
+  -c copy `
+  "E:\edgeai_records\yolo26s_face_mosaic_416.mp4"
+```
 
-- `single/yolo26s_face_mosaic_416/resources/video_4k_vin_1080p_efm.lua`: model EFM resource.
-- `rtsp_server`: RTSP service provided by the board image.
+Press `q` to stop recording so that the MP4 file is finalized correctly.
 
-For board connection, networking and SSH login, see Chapters 2 and 3 of the EdgeAI X1 Plus Quick Start Guide.
+### 6.2 AI Log
+
+```text
+$STATE_ROOT/logs/ai_face_s.log
+```
+
+```sh
+tail -100 "$STATE_ROOT/logs/ai_face_s.log"
+```
+
+### 6.3 AI Output
+
+```text
+$STATE_ROOT/output/
+```
+
+## 7. Stop the Model
+
+Use the PID file first to stop the model started by this procedure:
+
+```sh
+if test -f "$STATE_ROOT/yolo26s_face_mosaic_416.pid"; then
+  kill "$(cat "$STATE_ROOT/yolo26s_face_mosaic_416.pid")" 2>/dev/null || true
+  rm -f "$STATE_ROOT/yolo26s_face_mosaic_416.pid"
+fi
+```
+
+If the model process still exists, inspect and stop it:
+
+```sh
+ps | grep '[f]ace_mask_efm'
+pkill -f face_mask_efm 2>/dev/null || true
+```
+
+Stop `rtsp_server` only when it was started exclusively for this function and no other service uses it:
+
+```sh
+pkill -f rtsp_server 2>/dev/null || true
+```
+
+## 8. Copy Recordings to a Computer
+
+This model records with FFmpeg on the computer by default, so the file is already on that computer and does not need to be copied from the board. If output was written to the board manually, stop the writer before copying it with `scp`.
+
+## 9. Adjustable Parameters
+
+The face-detection threshold, mosaic region, and display effect are controlled by the model configuration and runtime scripts. Validate the defaults first, then adjust them for missed detections, false detections, and masking coverage. After each change, recheck frontal faces, profile faces, distant faces, occlusion, and motion scenes.
+
+## 10. Technical Notes
+
+- Video input and output are 1920×1080;
+- Model input is 416×416;
+- `EFM=1` in `config/video.env`, so a dedicated EFM video pipeline is used;
+- The model requires glibc 2.38 or later;
+- The EFM ABI recorded in the manifest still requires continuous validation in the target CV75 environment;
+- The manifest currently specifies `cv75_board_tested: false`; update it from actual board test results before release;
+- Mosaic covers only successfully detected faces and cannot guarantee anonymization under all conditions.
+
+## 11. Troubleshooting
+
+### 11.1 `ea_env_open failed` or Incorrect IAV State
+
+This normally means that the video pipeline is not in the required state or another function still occupies IAV/EFM. Stop other video functions, reboot the board if necessary, and run `prepare_video.sh --takeover` again.
+
+### 11.2 EFM or Video-Memory Partition Allocation Fails
+
+Confirm that no normal single-camera, dual-camera, or external-video function is running. Reboot the board when switching between different video-memory configurations.
+
+### 11.3 VLC Cannot Open `/stream2`
+
+Check board networking, the `rtsp_server` process, model logs, and listening ports, and confirm that the actual board IP address is used.
+
+### 11.4 Video Is Present but Mosaic Is Missing
+
+Check the model process and AI log, make sure faces are clear and large enough, and confirm that the video actually comes from the EFM output stream.
+
+### 11.5 Script Reports Insufficient Permissions
+
+Repeat the permission commands from Section 3.3.
+
+## 12. Related Files
+
+| File | Description |
+| :--- | :--- |
+| `manifest.json` | Model, input/output, validation status, and EFM ABI information |
+| `config/model.env` | Model and runtime-program configuration |
+| `config/video.env` | Single-camera and EFM configuration |
+| `run.sh` | Face-mosaic runtime entry point |
+| `preflight.sh` | Board-environment check |
+| `prepare_video.sh` | EFM video-pipeline preparation |
+| `SHA256SUMS.txt` | File-integrity verification information |

@@ -1,0 +1,190 @@
+###########################################################
+## History:
+##    2022/08/29 - [Qiangqiang Zhang] Create
+##
+## Copyright (c) 2022 Ambarella International LP
+##
+## This file and its contents ("Software") are protected by intellectual
+## property rights including, without limitation, U.S. and/or foreign
+## copyrights. This Software is also the confidential and proprietary
+## information of Ambarella International LP and its licensors. You may not use, reproduce,
+## disclose, distribute, modify, or otherwise prepare derivative works of this
+## Software or any portion thereof except pursuant to a signed license agreement
+## or nondisclosure agreement with Ambarella International LP or its authorized affiliates.
+## In the absence of such an agreement, you agree to promptly notify and return
+## this Software to Ambarella International LP
+##
+## THIS SOFTWARE IS PROVIDED "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+## INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF NON-INFRINGEMENT,
+## MERCHANTABILITY, AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+## IN NO EVENT SHALL AMBARELLA INTERNATIONAL LP OR ITS AFFILIATES BE LIABLE FOR ANY DIRECT,
+## INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+## (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+## LOSS OF USE, DATA, OR PROFITS; COMPUTER FAILURE OR MALFUNCTION; OR BUSINESS
+## INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+## CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+## ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+## POSSIBILITY OF SUCH DAMAGE.
+###########################################################
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_YOLOV5
+	bool "Build Ambarella custom postprocess library with yolov5"
+	default y
+	help
+		Build Ambarella custom postprocess library with yolov5
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_YOLOV6
+	bool "Build Ambarella custom postprocess library with yolov6"
+	default y
+	help
+		Build Ambarella custom postprocess library with yolov6
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_YOLOV8_DET
+	bool "Build Ambarella custom postprocess library with yolov8_det"
+	default y
+	help
+		Build Ambarella custom postprocess library with yolov8_det
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_YOLOV8_SEG
+	bool "Build Ambarella custom postprocess library with yolov8_seg"
+	default y
+	help
+		Build Ambarella custom postprocess library with yolov8_seg
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_YOLOV10
+	bool "Build Ambarella custom postprocess library with yolov10"
+	default y
+	help
+		Build Ambarella custom postprocess library with yolov10
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_YOLO11_DET
+	bool "Build Ambarella custom postprocess library with yolo11_det"
+	default y
+	help
+		Build Ambarella custom postprocess library with yolo11_det
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_YOLO11_SEG
+	bool "Build Ambarella custom postprocess library with yolo11_seg"
+	default y
+	help
+		Build Ambarella custom postprocess library with yolo11_seg
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_DEEPLABV3
+	bool "Build Ambarella custom postprocess library with deeplabv3"
+	default y
+	help
+		Build Ambarella custom postprocess library with deeplabv3
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_CENTERNET
+	bool "Build Ambarella custom postprocess library with centernet"
+	default y
+	help
+		Build Ambarella custom postprocess library with centernet
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_YOLOX
+	bool "Build Ambarella custom postprocess library with yolox"
+	default y
+	help
+		Build Ambarella custom postprocess library with yolox
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_RETINAFACE
+	bool "Build Ambarella custom postprocess library with retinaface"
+	default y
+	help
+		Build Ambarella custom postprocess library with retinaface
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_LFFD
+	bool "Build Ambarella custom postprocess library with lffd"
+	default y
+	help
+		Build Ambarella custom postprocess library with lffd
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_FGFD
+	bool "Build Ambarella custom postprocess library with fgfd"
+	default y
+	help
+		Build Ambarella custom postprocess library with fgfd
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_YOLOV3
+	bool "Build Ambarella custom postprocess library with yolov3"
+	default y
+	help
+		Build Ambarella custom postprocess library with yolov3
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_SSD
+	bool "Build Ambarella custom postprocess library with ssd"
+	default y
+	help
+		Build Ambarella custom postprocess library with ssd
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_MOBILENETV2_NV12
+	bool "Build Ambarella custom postprocess library with mobilenetv2_nv12"
+	default y
+	help
+		Build Ambarella custom postprocess library with mobilenetv2_nv12
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_OPENNET
+	bool "Build Ambarella custom postprocess library with opennet"
+	default y
+	help
+		Build Ambarella custom postprocess library with opennet
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_HFNET
+	bool "Build Ambarella custom postprocess library with hfnet"
+	default y
+	help
+		Build Ambarella custom postprocess library with hfnet
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_BISENET
+	bool "Build Ambarella custom postprocess library with bisenet"
+	default y
+	help
+		Build Ambarella custom postprocess library with bisenet
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_FAIRMOT
+	bool "Build Ambarella custom postprocess library with fairmot"
+	default y
+	help
+		Build Ambarella custom postprocess library with fairmot
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_QRCODE
+	bool "Build Ambarella custom postprocess library with qrcode"
+	default y
+	help
+		Build Ambarella custom postprocess library with qrcode
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_YOLOP
+	bool "Build Ambarella custom postprocess library with yolop"
+	default y
+	help
+		Build Ambarella custom postprocess library with yolop
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_DEPTH_ANYTHING
+	bool "Build Ambarella custom postprocess library with depth_anything"
+	default y
+	help
+		Build Ambarella custom postprocess library with depth_anything
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_U2NET
+	bool "Build Ambarella custom postprocess library with u2net"
+	default y
+	help
+		Build Ambarella custom postprocess library with u2net
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_FASTSAM
+	bool "Build Ambarella custom postprocess library with fastsam"
+	default y
+	help
+		Build Ambarella custom postprocess library with fastsam
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_CLASSIFICATION
+	bool "Build Ambarella custom postprocess library with classification"
+	default y
+	help
+		Build Ambarella custom postprocess library with classification
+
+config BUILD_AMBARELLA_CONFIG_EAZYAI_NN_ARM_TASK_RT_DETR
+	bool "Build Ambarella custom postprocess library with rt_detr"
+	default y
+	help
+		Build Ambarella custom postprocess library with rt_detr

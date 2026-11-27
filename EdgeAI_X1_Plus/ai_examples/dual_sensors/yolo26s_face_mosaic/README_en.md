@@ -1,45 +1,58 @@
-﻿# dual_yolo26s_face_mosaic Dual YOLO26s face mosaic
+# YOLO26s Dual-Channel Face Detection and Mosaic
 
-## 1 Overview
+## 1. Model Description
 
-This model detects faces, applies mosaic to the NV12 image and re-encodes the processed image through EFM. One dual-lane process handles both sensors.
+This example processes two camera feeds simultaneously on the EdgeAI X1 Plus development board. A single YOLO26s face-detection process handles both cameras and adds mosaic blocks to face regions through two EFM outputs.
 
-Face cases require the dedicated EFM procedure and cannot use the ordinary single- or dual-lane launcher.
+| Channel | Camera | Function | Canvas | Stream | RTSP URL |
+| :--- | :--- | :--- | ---: | ---: | :--- |
+| cam0 | IMX678 | Face detection and mosaic | 0 | 0 | `rtsp://<BOARD_IP>/stream1` |
+| cam1 | IMX662 | Face detection and mosaic | 1 | 1 | `rtsp://<BOARD_IP>/stream2` |
 
-## 2 Deployment and first-time permissions
+Mosaic results are affected by face size, angle, occlusion, lighting, and motion blur and must not be regarded as an absolute anonymization guarantee.
 
-Extract the complete suite to `/sdcard/mmcblk0p7/suite_test`. Verify the model directory first:
+## 2. Model Directory
 
-```sh
-ssh root@10.0.0.2
-ls -ld /sdcard/mmcblk0p7/suite_test/dual/dual_yolo26s_face_mosaic
+```text
+<repository-clone-directory>/EdgeAI_X1_Plus/ai_examples/dual_sensors/yolo26s_face_mosaic
 ```
 
-After the first extraction or after replacing files, run:
+This model uses a dedicated dual-channel EFM pipeline. It cannot use the normal dual-model entry point `extensions/run_dual_all.sh` and cannot run at the same time as normal single-camera, dual-camera OSD, or external-video EFM functions.
+
+## 3. Prerequisites
+
+### 3.1 Hardware and Environment Requirements
+
+- EdgeAI X1 Plus development board;
+- Correctly connected IMX678 and IMX662 cameras;
+- Available `/dev/iav` and `/dev/cavalry` devices;
+- A computer with network access to the board and VLC or FFmpeg installed;
+- No other function currently using EFM or video memory.
+
+### 3.2 Set Paths
 
 ```sh
-cd /sdcard/mmcblk0p7/suite_test
-chmod +x extensions/*.sh
-chmod +x board_support/bin/* board_support/scripts/*.sh
-find dual/dual_yolo26s_face_mosaic -type f -name "*.sh" -exec chmod +x {} \;
-chmod +x dual/dual_yolo26s_face_mosaic/bin/*
+REPOSITORY_ROOT=/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution
+AI_EXAMPLES_ROOT="$REPOSITORY_ROOT/EdgeAI_X1_Plus/ai_examples"
+MODEL_ROOT="$AI_EXAMPLES_ROOT/dual_sensors/yolo26s_face_mosaic"
+STATE_ROOT=/sdcard/mmcblk0p7/intellix-edgeai-data
+
+export REPOSITORY_ROOT AI_EXAMPLES_ROOT MODEL_ROOT STATE_ROOT
+mkdir -p "$STATE_ROOT/logs" "$STATE_ROOT/output"
 ```
 
-## 3 Initialize and start
-
-Run the following steps in order. Reboot the board first:
+### 3.3 Set Execute Permissions
 
 ```sh
-sync && reboot
+find "$MODEL_ROOT" -type f -name '*.sh' -exec chmod 755 {} +
+find "$MODEL_ROOT/bin" -type f -exec chmod 755 {} +
+find "$MODEL_ROOT/tools" -type f -exec chmod 755 {} +
+find "$AI_EXAMPLES_ROOT/extensions/board_support/bin" -type f -exec chmod 755 {} +
 ```
 
-After the board finishes booting, reconnect from the PC:
+## 4. Start the Model
 
-```sh
-ssh root@10.0.0.2
-```
-
-Initialize both sensors:
+Stop other video functions and reboot the board first. After logging in again, set the variables from Section 3.2 and initialize both sensors:
 
 ```sh
 cd /sdcard/mmcblk0p7
@@ -50,118 +63,134 @@ modprobe imx678_mipi vinc_id=0 addr=0x1a bus_id=3 lane=4
 modprobe imx662_mipi vinc_id=4 addr=0x1a bus_id=0
 ```
 
-Allocate 64 MB OVERLAY and 32 MB USR memory, then verify the partitions:
+Prepare the dual-channel EFM resources and start the model:
 
 ```sh
-test_encode --idle --nopreview
-sleep 1
-test_mempart -m 4 -f ; test_mempart -m 4 -s 0x04000000 -S
-test_mempart -m 2 -s 0x02000000
-grep -E "IAV_PART_(OVERLAY|USR)" /proc/ambarella/cma
+RESOURCE_CFG="$AI_EXAMPLES_ROOT/extensions/dual_face_efm.lua" \
+"$MODEL_ROOT/prepare_video.sh" --takeover
+
+nohup env OUTPUT_DIR="$STATE_ROOT/output" \
+  "$MODEL_ROOT/run_dual.sh" live \
+  > "$STATE_ROOT/logs/dual_face.log" 2>&1 &
+
+echo $! > "$STATE_ROOT/yolo26s_face_mosaic.pid"
 ```
 
-Expected: OVERLAY is 65536 KB and USR is 32768 KB.
-
-Take over the EFM resource and start the application:
+If `rtsp_server` is not yet running on the board, start one instance only:
 
 ```sh
-cd /sdcard/mmcblk0p7/suite_test/dual/dual_yolo26s_face_mosaic
-RESOURCE_CFG=/sdcard/mmcblk0p7/suite_test/extensions/dual_face_efm.lua ./prepare_video.sh --takeover
-nohup env OUTPUT_DIR=/sdcard/mmcblk0p7/suite_test/ai_out ./run_dual.sh live > /sdcard/mmcblk0p7/suite_test/logs/dual_face.log 2>&1 &
-sleep 20
-grep -E "SOURCE|LIVE" /sdcard/mmcblk0p7/suite_test/logs/dual_face.log | tail -8
+if ! ps | grep '[r]tsp_server' >/dev/null 2>&1; then
+  rtsp_server &
+  sleep 3
+fi
 ```
 
-Expected: EFM streams 0/1 are 1920x1080; SOURCE shows manual_feed=1; LIVE frames increase and face counts are reported.
+## 5. View AI Results
 
-Start the board RTSP service:
+```text
+cam0: rtsp://10.0.0.2/stream1
+cam1: rtsp://10.0.0.2/stream2
+```
+
+### 5.1 VLC Graphical Interface
+
+In VLC, select **Media > Open Network Stream** and enter each URL.
+
+### 5.2 VLC Command Line
 
 ```sh
-rtsp_server &
-sleep 3
+vlc --rtsp-tcp "rtsp://10.0.0.2/stream1"
+vlc --rtsp-tcp "rtsp://10.0.0.2/stream2"
 ```
 
-## 4 View the result
+Under normal conditions, face regions in both video feeds should be covered by mosaic blocks.
 
-Method 1: start VLC from Windows Command Prompt:
+## 6. Recordings, Logs, and Output
 
-```cmd
-vlc.exe --rtsp-tcp "rtsp://10.0.0.2/stream1"
-```
+### 6.1 Record on the Computer
 
-```cmd
-vlc.exe --rtsp-tcp "rtsp://10.0.0.2/stream2"
-```
-
-Method 2: in VLC, select **Media > Open Network Stream** and open the RTSP URL(s) above.
-
-Expected result: normal video with mosaic over detected faces.
-
-## 5 Windows preparation: install FFmpeg (first use only)
-
-EFM face streams are recorded with FFmpeg on the Windows PC. If PowerShell reports that `ffmpeg` is not recognized, FFmpeg is not installed or its directory is not in PATH.
-
-Run in Windows PowerShell:
+This dedicated EFM pipeline does not use the normal dual-model loop recording on the board. Run the following commands in two PowerShell windows on the computer:
 
 ```powershell
-winget install --id Gyan.FFmpeg --exact
+ffmpeg -rtsp_transport tcp -i "rtsp://10.0.0.2/stream1" -c copy -t 60 "E:\edgeai_records\face_cam0.mp4"
+ffmpeg -rtsp_transport tcp -i "rtsp://10.0.0.2/stream2" -c copy -t 60 "E:\edgeai_records\face_cam1.mp4"
 ```
 
-After installation, close PowerShell, open a new window, and verify:
+### 6.2 AI Log
 
-```powershell
-ffmpeg -version
+```text
+$STATE_ROOT/logs/dual_face.log
 ```
-
-If `winget` is unavailable, obtain a Windows build from the [official FFmpeg download page](https://ffmpeg.org/download.html). Add the extracted `bin` directory containing `ffmpeg.exe` to PATH, or invoke `ffmpeg.exe` by its full path.
-
-> Install FFmpeg only once on the Windows PC. Do not install it on the CV75 board.
-
-## 6 Recording
-
-Confirm that VLC can open the RTSP stream before recording. Create the output directory first:
-
-```powershell
-New-Item -ItemType Directory -Force "F:\ionevision\records"
-```
-
-```powershell
-ffmpeg -rtsp_transport tcp -i "rtsp://10.0.0.2/stream1" -c copy -t 60 "F:\ionevision\records\face_dual_cam0.mp4"
-```
-
-```powershell
-ffmpeg -rtsp_transport tcp -i "rtsp://10.0.0.2/stream2" -c copy -t 60 "F:\ionevision\records\face_dual_cam1.mp4"
-```
-
-- Write the URL as `rtsp://`, not `rtsp\://`.
-- Do not append a backslash after the output file name.
-- `-t 60` records for 60 seconds and may be changed.
-- `-c copy` saves the encoded RTSP stream without re-encoding it on the PC.
-- To record both streams at the same time, run the two commands in separate PowerShell windows.
-
-## 7 Stop
 
 ```sh
-pkill -9 -f face_mask
-pkill -9 -f rtsp_server
+tail -100 "$STATE_ROOT/logs/dual_face.log"
 ```
 
-## 8 Technical notes
+### 6.3 AI Output
 
-- EFM modifies and re-encodes processed images and cannot be mixed with the ordinary OSD video path.
-- The same encoder stream cannot be occupied by multiple EFM feeders.
-- Face size, angle, occlusion, motion blur and lighting affect mosaic coverage.
-- Mosaic is not an absolute or irreversible anonymity guarantee.
+```text
+$STATE_ROOT/output/
+```
 
-## 9 Troubleshooting
+## 7. Stop the Model
 
-- No video: verify EFM takeover and the rtsp_server process.
-- Video without mosaic: inspect the face log and confirm frames/faces are updating.
-- Resource allocation failure: stop old AI/EFM processes and restart the board as described in this document.
+```sh
+if test -f "$STATE_ROOT/yolo26s_face_mosaic.pid"; then
+  kill "$(cat "$STATE_ROOT/yolo26s_face_mosaic.pid")" 2>/dev/null || true
+  rm -f "$STATE_ROOT/yolo26s_face_mosaic.pid"
+fi
 
-## 10 Related files
+pkill -f face_mask_efm 2>/dev/null || true
+```
 
-- `extensions/dual_face_efm.lua`: dual EFM video resource.
-- `rtsp_server`: RTSP service provided by the board image.
+Stop `rtsp_server` only if no other function uses it:
 
-For board connection, networking and SSH login, see Chapters 2 and 3 of the EdgeAI X1 Plus Quick Start Guide.
+```sh
+pkill -f rtsp_server 2>/dev/null || true
+```
+
+## 8. Copy Recordings to a Computer
+
+This model records with FFmpeg on the computer by default, so recordings are already stored on the computer and do not need to be copied from the board.
+
+## 9. Adjustable Parameters
+
+The main parameters are in `config/face.ini`, including face confidence, NMS threshold, mosaic grid, and queue depth. Validate the defaults first, then adjust them for missed detections, false detections, and masking coverage.
+
+## 10. Technical Notes
+
+- Both video feeds are 1920×1080 and model input is 416×416;
+- One process handles both cameras and maintains two EFM outputs;
+- The same encoding stream cannot be used by multiple EFM feeders at the same time;
+- The EFM pipeline cannot be mixed with the normal OSD video pipeline;
+- Mosaic covers only successfully detected faces;
+- Actual results and performance must be measured on the target board.
+
+## 11. Troubleshooting
+
+### 11.1 EFM or Video Memory Cannot Be Allocated
+
+Stop other AI/EFM functions. Reboot the board if necessary, then run this procedure again.
+
+### 11.2 No Video in VLC
+
+Check that EFM resource preparation succeeded, `rtsp_server` is running, and the board IP address is correct.
+
+### 11.3 Video Is Present but Mosaic Is Missing
+
+Check whether `frames` and `faces` continue to update in `dual_face.log`, and confirm that the current stream is an EFM output stream.
+
+### 11.4 FFmpeg Cannot Run
+
+Confirm that FFmpeg is installed and available in `PATH`. The RTSP URL must begin with `rtsp://` and must not contain a backslash.
+
+## 12. Related Files
+
+| File | Description |
+| :--- | :--- |
+| `manifest.json` | Dual-channel face model and video-mapping information |
+| `config/face.ini` | Face detection, mosaic, and dual-input configuration |
+| `run_dual.sh` | Dual-channel face-model entry point |
+| `prepare_video.sh` | Dual-channel EFM resource preparation |
+| `extensions/dual_face_efm.lua` | Dual-channel EFM video resources |
+| `SHA256SUMS.txt` | File-integrity verification information |

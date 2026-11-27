@@ -1,160 +1,222 @@
-﻿# yolov8n_face_mosaic_416 YOLOv8n-Face人脸检测与马赛克
+# YOLOv8n 人脸检测与马赛克
 
-## 1 模型说明
+## 1. 模型说明
 
-本模型检测人脸，在NV12图像上添加马赛克，并通过EFM重新编码。模型处理IMX662的1080p画面。
+本示例使用 YOLOv8n 人脸检测模型，在 EdgeAI X1 Plus 开发板上检测单路摄像头画面中的人脸，并通过 EFM 视频链路对检测区域进行马赛克处理。
 
-face模型使用专用EFM流程，不能使用普通的 `run_rtsp_record_ai.sh` 或 `run_dual_all.sh`。
+该功能用于演示实时人脸区域遮挡，不应视为绝对匿名化方案。检测漏检、遮挡、侧脸、运动模糊或视频链路异常都可能导致部分人脸未被遮挡，实际应用需要结合业务要求进行充分验证。
 
-## 2 部署和首次权限设置
+## 2. 模型目录
 
-整个套件应解压到 `/sdcard/mmcblk0p7/suite_test`。先确认模型目录存在：
-
-```sh
-ssh root@10.0.0.2
-ls -ld /sdcard/mmcblk0p7/suite_test/single/yolov8n_face_mosaic_416
+```text
+<仓库克隆目录>/EdgeAI_X1_Plus/ai_examples/single_sensor/yolov8n_face_mosaic_416
 ```
 
-首次解压或覆盖文件后执行：
+本模型使用专用 EFM 流程，不能使用普通单路模型的 `extensions/run_rtsp_record_ai.sh`，也不能与普通 OSD、双路或外部视频 EFM 链路同时运行。
+
+## 3. 运行前准备
+
+### 3.1 硬件和环境要求
+
+- EdgeAI X1 Plus 开发板；
+- 已正确连接的摄像头；
+- `/dev/iav` 和 `/dev/cavalry` 可用；
+- 与开发板网络互通并安装 VLC 或 FFmpeg 的电脑；
+- 当前没有占用 EFM 或视频内存分区的其他功能。
+
+### 3.2 设置路径
 
 ```sh
-cd /sdcard/mmcblk0p7/suite_test
-chmod +x extensions/*.sh
-chmod +x board_support/bin/* board_support/scripts/*.sh
-find single/yolov8n_face_mosaic_416 -type f -name "*.sh" -exec chmod +x {} \;
-chmod +x single/yolov8n_face_mosaic_416/bin/*
+REPOSITORY_ROOT=/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution
+AI_EXAMPLES_ROOT="$REPOSITORY_ROOT/EdgeAI_X1_Plus/ai_examples"
+MODEL_ROOT="$AI_EXAMPLES_ROOT/single_sensor/yolov8n_face_mosaic_416"
+STATE_ROOT=/sdcard/mmcblk0p7/intellix-edgeai-data
+
+export REPOSITORY_ROOT AI_EXAMPLES_ROOT MODEL_ROOT STATE_ROOT
+
+mkdir -p "$STATE_ROOT/logs" "$STATE_ROOT/output"
+test -d "$MODEL_ROOT" && echo "model directory OK"
 ```
 
-## 3 初始化和启动
+如果仓库位于其他目录，只需修改 `REPOSITORY_ROOT`。
 
-以下步骤必须按顺序执行。先在板端重启：
+### 3.3 设置执行权限
 
 ```sh
-sync && reboot
+find "$MODEL_ROOT" -type f -name '*.sh' -exec chmod 755 {} +
+find "$MODEL_ROOT/bin" -type f -exec chmod 755 {} +
+find "$MODEL_ROOT/tools" -type f -exec chmod 755 {} +
+find "$AI_EXAMPLES_ROOT/extensions/board_support/bin" -type f -exec chmod 755 {} +
+find "$AI_EXAMPLES_ROOT/extensions/board_support/scripts" \
+  -type f -name '*.sh' -exec chmod 755 {} +
 ```
 
-等待板卡启动完成后，从PC重新登录：
+## 4. 启动模型
+
+建议从干净启动状态运行。若板卡此前运行过其他视频功能，先停止相关进程并重启板卡，然后重新设置第 3.2 节的变量。
+
+先初始化当前板卡已经验证的传感器与 3A 服务。以下命令对应 IMX678 + IMX662 配置；如果实际硬件不同，应使用设备交付资料中对应的传感器初始化参数，不能直接照搬：
 
 ```sh
-ssh root@10.0.0.2
-```
-
-初始化两个Sensor：
-
-```sh
-cd /sdcard/mmcblk0p7
 init.sh --na
 test_aaa_service -a &
-sleep 1
-modprobe imx678_mipi vinc_id=0 addr=0x1a bus_id=3 lane=4
-modprobe imx662_mipi vinc_id=4 addr=0x1a bus_id=0
+
+modprobe imx678_mipi \
+  vinc_id=0 addr=0x1a bus_id=3 lane=4
+
+modprobe imx662_mipi \
+  vinc_id=4 addr=0x1a bus_id=0
 ```
 
-分配64 MB OVERLAY和32 MB USR内存，并检查分区：
+检查服务和驱动：
 
 ```sh
-test_encode --idle --nopreview
-sleep 1
-test_mempart -m 4 -f ; test_mempart -m 4 -s 0x04000000 -S
-test_mempart -m 2 -s 0x02000000
-grep -E "IAV_PART_(OVERLAY|USR)" /proc/ambarella/cma
+ps | grep '[t]est_aaa_service'
+lsmod | grep -E 'imx678_mipi|imx662_mipi'
 ```
 
-预期：OVERLAY为65536 KB，USR为32768 KB。
-
-接管EFM资源并启动应用：
+再执行模型环境检查和视频资源准备：
 
 ```sh
-cd /sdcard/mmcblk0p7/suite_test/single/yolov8n_face_mosaic_416
-RESOURCE_CFG=./resources/video_4k_vin_1080p_efm.lua RAW_PASSTHROUGH=1 ./prepare_video.sh --takeover
-export FACE_CONFIG=./config/face_4k_vin.ini
-nohup env OUTPUT_DIR=/sdcard/mmcblk0p7/suite_test/ai_out ./run.sh live > /sdcard/mmcblk0p7/suite_test/logs/ai_face_n.log 2>&1 &
-sleep 15
-grep -E "SOURCE|LIVE" /sdcard/mmcblk0p7/suite_test/logs/ai_face_n.log | tail -4
+"$MODEL_ROOT/preflight.sh" live
+"$MODEL_ROOT/prepare_video.sh" --takeover
 ```
 
-预期：SOURCE显示manual_feed=1；LIVE中的frames递增并显示faces数量。
-
-随后启动板端RTSP服务：
+再启动人脸马赛克模型：
 
 ```sh
-rtsp_server &
-sleep 3
+nohup "$MODEL_ROOT/run.sh" live \
+  > "$STATE_ROOT/logs/ai_face_n.log" 2>&1 &
+
+echo $! > "$STATE_ROOT/yolov8n_face_mosaic_416.pid"
 ```
 
-## 4 查看结果
+如模型包要求单独启动 `rtsp_server`，请按模型现有启动脚本或板卡交付环境提供的方式启动。不要同时启动普通单路、双路或外部视频 EFM 功能。
 
-方式一：在Windows命令行启动VLC：
+## 5. 查看 AI 结果
 
-```cmd
-vlc.exe --rtsp-tcp "rtsp://10.0.0.2/stream2"
+假设板卡 IP 为 `10.0.0.2`，EFM 输出通常通过以下地址查看：
+
+```text
+rtsp://10.0.0.2/stream2
 ```
 
-方式二：在VLC中选择“媒体 → 打开网络串流”，输入上述RTSP地址。
+### 5.1 使用 VLC 图形界面
 
-预期结果：画面正常，人脸区域显示马赛克。
+在 VLC 中选择“媒体 → 打开网络串流”，输入上述地址。
 
-## 5 Windows端准备：安装FFmpeg（仅首次执行）
-
-EFM face模型使用Windows PC上的FFmpeg录制RTSP视频。如果执行 `ffmpeg` 时提示“无法将ffmpeg识别为cmdlet或可运行程序”，说明FFmpeg尚未安装或未加入系统PATH。
-
-在Windows PowerShell中执行：
-
-```powershell
-winget install --id Gyan.FFmpeg --exact
-```
-
-安装完成后，关闭当前PowerShell窗口并重新打开，然后检查：
-
-```powershell
-ffmpeg -version
-```
-
-能够显示版本信息即表示安装成功。如果电脑没有 `winget`，可通过 [FFmpeg官方下载页面](https://ffmpeg.org/download.html) 获取Windows预编译版本；解压后将包含 `ffmpeg.exe` 的 `bin` 目录加入系统PATH，或者使用 `ffmpeg.exe` 的完整路径执行。
-
-> FFmpeg只需要在Windows PC上安装一次，不需要安装到CV75板卡。
-
-## 6 录像
-
-开始录像前，应先确认VLC能够正常打开对应RTSP流。先创建录像目录：
-
-```powershell
-New-Item -ItemType Directory -Force "F:\ionevision\records"
-```
-
-```powershell
-ffmpeg -rtsp_transport tcp -i "rtsp://10.0.0.2/stream2" -c copy -t 60 "F:\ionevision\records\face.mp4"
-```
-
-- RTSP地址应写成 `rtsp://`，不要写成 `rtsp\://`。
-- 输出文件名后面不要添加反斜杠。
-- `-t 60` 表示录制60秒，可根据需要修改。
-- `-c copy` 表示直接保存RTSP编码数据，不在PC上重新编码。
-
-
-## 7 停止
+### 5.2 使用 VLC 命令行
 
 ```sh
-pkill -9 -f face_mask_efm
-pkill -9 -f rtsp_server
+vlc --rtsp-tcp "rtsp://10.0.0.2/stream2"
 ```
 
-## 8 技术说明
+正常画面应在人脸区域显示马赛克。该效果会受到脸部尺寸、角度、遮挡、光照和运动模糊影响。
 
-- EFM链路修改并重新编码处理后的图像，不能与普通OSD视频链路混用。
-- 同一编码stream不能同时由多个EFM feeder占用。
-- 马赛克效果会受到人脸大小、角度、遮挡、运动模糊和光照影响。
-- 马赛克不能被描述为绝对或不可逆的匿名化保证。
+## 6. 录像、日志和输出
 
-## 9 常见问题
+### 6.1 电脑端录像
 
-- 无画面：检查EFM资源接管是否成功、rtsp_server是否运行。
-- 有画面但无马赛克：检查face日志中的frames和faces是否递增。
-- 资源分配失败：确认已停止旧AI/EFM进程，并按本文档重新启动板卡。
+该专用 EFM 流程当前不使用普通单路模型的板端循环录像。可在电脑上使用 FFmpeg 保存 RTSP 输出：
 
-## 10 相关文件和文档
+```powershell
+ffmpeg `
+  -rtsp_transport tcp `
+  -i "rtsp://10.0.0.2/stream2" `
+  -c copy `
+  "E:\edgeai_records\yolov8n_face_mosaic_416.mp4"
+```
 
-- `single/yolov8n_face_mosaic_416/resources/video_4k_vin_1080p_efm.lua`：本模型EFM视频资源。
-- `rtsp_server`：板卡系统提供的RTSP服务。
+结束录像时按 `q`，让 MP4 正常完成封装。
 
-板卡连接、网络和SSH登录可参考《EdgeAI_X1_Plus快速使用手册》第2章和第3章。
+### 6.2 AI 日志
+
+```text
+$STATE_ROOT/logs/ai_face_n.log
+```
+
+```sh
+tail -100 "$STATE_ROOT/logs/ai_face_n.log"
+```
+
+### 6.3 AI 输出
+
+```text
+$STATE_ROOT/output/
+```
+
+## 7. 停止模型
+
+优先使用 PID 文件停止本次启动的模型：
+
+```sh
+if test -f "$STATE_ROOT/yolov8n_face_mosaic_416.pid"; then
+  kill "$(cat "$STATE_ROOT/yolov8n_face_mosaic_416.pid")" 2>/dev/null || true
+  rm -f "$STATE_ROOT/yolov8n_face_mosaic_416.pid"
+fi
+```
+
+若模型进程仍存在，再检查并停止：
+
+```sh
+ps | grep '[f]ace_mask_efm'
+pkill -f face_mask_efm 2>/dev/null || true
+```
+
+仅当 `rtsp_server` 是本次功能独占启动且没有其他业务使用时，才停止它：
+
+```sh
+pkill -f rtsp_server 2>/dev/null || true
+```
+
+## 8. 将录像复制到电脑
+
+本模型默认采用电脑端 FFmpeg 录像，文件已经保存在执行 FFmpeg 的电脑中，无需再从板卡复制。如果自行把输出写到板卡，请先停止写入程序，再使用 `scp` 复制。
+
+## 9. 可调参数
+
+人脸检测阈值、马赛克区域和显示效果由模型配置及运行脚本控制。建议先使用默认参数完成验证，再依据漏检、误检和遮挡效果调整。调整后必须重新检查正脸、侧脸、远距离、遮挡和运动场景。
+
+## 10. 技术说明
+
+- 视频输入和输出为 1920×1080；
+- 模型输入为 416×416；
+- `config/video.env` 中 `EFM=1`，因此使用专用 EFM 视频链路；
+- 模型最低要求 glibc 2.38；
+- Manifest 中记录的 EFM ABI 仍需要在 CV75 目标环境持续验证；
+- 当前 Manifest 标注 `cv75_board_tested: false`，发布前应按实际板卡测试结果更新；
+- 马赛克只覆盖被成功检测到的人脸，不能保证任何情况下都实现匿名化。
+
+## 11. 常见问题
+
+### 11.1 `ea_env_open failed` 或 IAV 状态错误
+
+通常表示视频链路尚未进入正确状态，或其他功能仍占用 IAV/EFM。停止其他视频功能，必要时重启板卡，再重新执行 `prepare_video.sh --takeover`。
+
+### 11.2 EFM 或内存分区申请失败
+
+确认没有普通单路、双路或外部视频功能在运行。不同视频内存配置之间切换时，建议重启板卡。
+
+### 11.3 VLC 无法打开 `/stream2`
+
+检查板卡网络、`rtsp_server` 进程、模型日志和端口监听状态，并确认使用的是板卡实际 IP。
+
+### 11.4 有画面但没有马赛克
+
+检查模型进程和 AI 日志，确保人脸足够清晰且尺寸合适，并确认当前视频确实来自 EFM 输出流。
+
+### 11.5 脚本提示权限不足
+
+重新执行第 3.3 节的权限命令。
+
+## 12. 相关文件
+
+| 文件 | 说明 |
+| :--- | :--- |
+| `manifest.json` | 模型、输入输出、验证状态和 EFM ABI 信息 |
+| `config/model.env` | 模型和运行程序配置 |
+| `config/video.env` | 单摄像头和 EFM 配置 |
+| `run.sh` | 人脸马赛克运行入口 |
+| `preflight.sh` | 板卡环境检查 |
+| `prepare_video.sh` | EFM 视频链路准备 |
+| `SHA256SUMS.txt` | 文件完整性校验信息 |

@@ -1,115 +1,253 @@
-﻿# yolo26s_det_seg 双路目标检测与实例分割
+# YOLO26s 目标检测与实例分割
 
-## 1 模型说明
+## 1. 模型说明
 
-| 通道 | Sensor | 模型 | Canvas | Stream | RTSP |
-|---|---|---|---:|---:|---|
-| cam0 / lane0 | IMX678 | YOLO26s检测与跟踪 | 0 | 0 | `rtsp://10.0.0.2:8560/cam0` |
-| cam1 / lane1 | IMX662 | YOLO26s实例分割 | 1 | 1 | `rtsp://10.0.0.2:8561/cam1` |
+本示例在两路独立摄像头画面上运行不同功能：lane0执行YOLO26s目标检测与跟踪，lane1执行YOLO26s实例分割。
 
-两路来自两个独立Sensor，不是同一帧重复推理，也不是网络的batch=2。
+| 通道 | 摄像头 | 模型 | Canvas | Stream | RTSP地址 |
+| :--- | :--- | :--- | ---: | ---: | :--- |
+| cam0 / lane0 | IMX678 | YOLO26s目标检测与跟踪 | 0 | 0 | `rtsp://<BOARD_IP>:8560/cam0` |
+| cam1 / lane1 | IMX662 | YOLO26s实例分割 | 1 | 1 | `rtsp://<BOARD_IP>:8561/cam1` |
 
-## 2 部署和首次权限设置
+两路视频来自两个独立摄像头，不是同一画面的重复推理，也不是模型的 `batch=2` 推理。
 
-整个套件应解压到 `/sdcard/mmcblk0p7/suite_test`。先确认模型目录存在：
+## 2. 模型目录
+
+用户克隆完整仓库后，本模型位于：
+
+```text
+<仓库克隆目录>/EdgeAI_X1_Plus/ai_examples/dual_sensors/yolo26s_det_seg
+```
+
+`lane0/` 和 `lane1/` 分别保存两路摄像头对应的模型和运行文件。普通用户应使用统一入口：
+
+```text
+extensions/run_dual_all.sh
+```
+
+该入口会准备双路视频链路、运行两路AI模型、启动两路带AI处理结果的RTSP视频输出，并在板端进行循环录像。不要分别执行lane0和lane1中的 `prepare_video.sh`。
+
+## 3. 运行前准备
+
+### 3.1 硬件和环境要求
+
+- EdgeAI X1 Plus开发板；
+- 已正确连接的IMX678和IMX662摄像头；
+- 可用的板端存储空间；
+- 与开发板网络互通的电脑；
+- VLC或其他支持RTSP的播放器。
+
+### 3.2 设置路径
+
+以下示例假设完整仓库位于：
+
+```text
+/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution
+```
 
 ```sh
-ssh root@10.0.0.2
-ls -ld /sdcard/mmcblk0p7/suite_test/dual/yolo26s_det_seg
+REPOSITORY_ROOT=/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution
+AI_EXAMPLES_ROOT="$REPOSITORY_ROOT/EdgeAI_X1_Plus/ai_examples"
+MODEL_ROOT="$AI_EXAMPLES_ROOT/dual_sensors/yolo26s_det_seg"
+STATE_ROOT=/sdcard/mmcblk0p7/intellix-edgeai-data
+
+export REPOSITORY_ROOT AI_EXAMPLES_ROOT MODEL_ROOT STATE_ROOT
 ```
 
-首次解压或覆盖文件后执行：
+如果仓库位于其他目录，请修改 `REPOSITORY_ROOT`。检查模型目录：
 
 ```sh
-cd /sdcard/mmcblk0p7/suite_test
-chmod +x extensions/*.sh
-chmod +x board_support/bin/* board_support/scripts/*.sh
-chmod +x dual/yolo26s_det_seg/run_dual.sh dual/yolo26s_det_seg/prepare_video.sh dual/yolo26s_det_seg/preflight.sh
-chmod +x dual/yolo26s_det_seg/lane0/run.sh dual/yolo26s_det_seg/lane1/run.sh
-chmod +x dual/yolo26s_det_seg/lane0/preflight.sh dual/yolo26s_det_seg/lane1/preflight.sh
-chmod +x dual/yolo26s_det_seg/lane0/bin/* dual/yolo26s_det_seg/lane1/bin/*
+test -d "$MODEL_ROOT" && echo "model directory OK"
 ```
 
-## 3 启动
+### 3.3 设置执行权限
 
-双路启动前必须重启板卡：
+首次克隆、复制、解压或覆盖文件后执行：
 
 ```sh
-sync && reboot
+chmod 755 \
+  "$AI_EXAMPLES_ROOT/extensions/run_dual_all.sh" \
+  "$AI_EXAMPLES_ROOT/extensions/stop_dual_all.sh"
+
+find "$MODEL_ROOT" -type f -name '*.sh' -exec chmod 755 {} +
+find "$MODEL_ROOT/lane0/bin" -type f -exec chmod 755 {} +
+find "$MODEL_ROOT/lane0/tools" -type f -exec chmod 755 {} +
+find "$MODEL_ROOT/lane1/bin" -type f -exec chmod 755 {} +
+find "$MODEL_ROOT/lane1/tools" -type f -exec chmod 755 {} +
+find "$AI_EXAMPLES_ROOT/extensions/board_support/bin" -type f -exec chmod 755 {} +
+find "$AI_EXAMPLES_ROOT/extensions/board_support/scripts" \
+  -type f -name '*.sh' -exec chmod 755 {} +
 ```
 
-重新登录后执行：
+## 4. 启动模型
+
+如果板卡刚运行过单路模型、外部视频、人脸马赛克或其他视频内存配置不同的功能，建议先停止原功能并重启板卡。重新登录后，再设置第3.2节中的路径变量。
 
 ```sh
-sh /sdcard/mmcblk0p7/suite_test/extensions/run_dual_all.sh yolo26s_det_seg 8560 8561
+AI_EXAMPLES_ROOT="$AI_EXAMPLES_ROOT" \
+STATE_ROOT="$STATE_ROOT" \
+sh "$AI_EXAMPLES_ROOT/extensions/run_dual_all.sh" \
+  yolo26s_det_seg \
+  8560 \
+  8561
 ```
 
-该命令启动双路视频、两路AI、两路RTSP推流和循环录像。
+参数依次表示双路模型名称、cam0端口和cam1端口。该命令会启动双路视频、两路AI、两路带AI处理结果的RTSP视频和板端循环录像。启动完成后不应出现失败项。
 
-## 4 查看结果
+再次运行启动脚本会清理双路录像目录中的旧录像，需要保留的录像应提前复制。
 
-方式一：在Windows命令行分别启动VLC：
+## 5. 查看AI结果
 
-```cmd
-vlc.exe --rtsp-tcp "rtsp://10.0.0.2:8560/cam0"
-vlc.exe --rtsp-tcp "rtsp://10.0.0.2:8561/cam1"
+假设开发板IP为 `10.0.0.2`：
+
+```text
+cam0：rtsp://10.0.0.2:8560/cam0
+cam1：rtsp://10.0.0.2:8561/cam1
 ```
 
-方式二：在VLC中选择“媒体 → 打开网络串流”，分别输入上述两个RTSP地址。
+### 5.1 使用VLC图形界面
 
-- cam0预期：检测框和跟踪ID。
-- cam1预期：实例分割掩膜。
+在VLC中选择“媒体 → 打开网络串流”，分别输入两路RTSP地址。
 
-## 5 循环录像
-
-录像目录：`/sdcard/mmcblk0p7/suite_test/recDual/`
-
-| 通道 | 文件名 | 每段时长 | 最大文件数 |
-|---|---|---:|---:|
-| cam0 | `c0_000000NN.mp4` | 10秒 | 6 |
-| cam1 | `c1_000000NN.mp4` | 10秒 | 6 |
-
-两路合计最多12个文件，各路分别覆盖本路最早的录像。再次运行 `run_dual_all.sh` 会清除旧录像，应先导出需要保留的文件。
-
-## 6 停止和导出
+### 5.2 使用VLC命令行
 
 ```sh
-sh /sdcard/mmcblk0p7/suite_test/extensions/stop_dual_all.sh
+vlc --rtsp-tcp "rtsp://10.0.0.2:8560/cam0"
+vlc --rtsp-tcp "rtsp://10.0.0.2:8561/cam1"
 ```
 
-等待约3秒后在Windows导出：
+- cam0预期显示：目标检测框、类别、置信度和人员跟踪 ID；
+- cam1预期显示：目标检测框、类别和实例分割掩膜。
 
-```cmd
-mkdir records\dual
-scp root@10.0.0.2:/sdcard/mmcblk0p7/suite_test/recDual/*.mp4 records\dual\
-vlc.exe records\dual\c0_00000001.mp4
-vlc.exe records\dual\c1_00000001.mp4
+模型效果可能受到光照、距离、遮挡、目标尺寸和运动模糊影响。
+
+## 6. 录像、日志和输出
+
+### 6.1 双路循环录像
+
+```text
+$STATE_ROOT/recordings/dual/
 ```
 
-## 7 双路技术说明
+cam0录像为 `c0_*.mp4`，cam1录像为 `c1_*.mp4`。默认每路最多保留6段、每段约10秒，并分别覆盖本路较早的录像。
 
-- 普通双路模型共享VP、DDR和CPU资源，不保证两路AI都达到30 FPS。
-- 两路OSD使用独立偏移，避免结果串到另一画面。
-- 检测/跟踪ID仅在本路有效，不提供跨摄像头ReID。
-- 不要分别执行lane0、lane1内的 `prepare_video.sh`，否则可能覆盖另一条视频链路。
-- 客户功能测试应使用 `extensions/run_dual_all.sh`。
+```sh
+find "$STATE_ROOT/recordings/dual" \
+  -type f -name '*.mp4' -exec ls -lh {} \;
+```
 
-## 8 日志和输出
+### 6.2 AI日志
 
-- 双路日志：`/sdcard/mmcblk0p7/suite_test/logs/dual_yolo26s_det_seg/`
-- 录像：`/sdcard/mmcblk0p7/suite_test/recDual/`
-- AI输出：`/sdcard/mmcblk0p7/suite_test/ai_out/`
+```text
+$STATE_ROOT/logs/dual_yolo26s_det_seg/lane0.log
+$STATE_ROOT/logs/dual_yolo26s_det_seg/lane1.log
+```
 
-## 9 常见问题
+```sh
+tail -100 "$STATE_ROOT/logs/dual_yolo26s_det_seg/lane0.log"
+tail -100 "$STATE_ROOT/logs/dual_yolo26s_det_seg/lane1.log"
+```
 
-- `[MISS] lane0/run.sh` 或 `lane1/run.sh`：检查整包是否直接解压为 `suite_test`，并确认对应文件存在。
-- VLC无法连接：检查PC网络、venccap进程和对应端口。
-- 只有一路画面：停止后重启板卡，再重新运行双路启动命令。
-- MP4无法播放：复制前必须先执行停止命令。
+### 6.3 RTSP和录像日志
 
-## 10 相关文件和文档
+```text
+$STATE_ROOT/logs/dual_yolo26s_det_seg/loop_cam0.log
+$STATE_ROOT/logs/dual_yolo26s_det_seg/loop_cam1.log
+```
 
-- `extensions/dual_1080p_v4.lua`：双路1080p视频资源。
-- `board_support/bin/test-venccap-rtsp-loop-record-multilane`：双路RTSP和循环录像程序。
+### 6.4 AI输出
 
-板卡连接、网络和SSH登录可参考《EdgeAI_X1_Plus快速使用手册》第2章和第3章。
+```text
+$STATE_ROOT/logs/dual_yolo26s_det_seg/lane0/
+$STATE_ROOT/logs/dual_yolo26s_det_seg/lane1/
+```
+
+## 7. 停止模型
+
+```sh
+STATE_ROOT="$STATE_ROOT" \
+sh "$AI_EXAMPLES_ROOT/extensions/stop_dual_all.sh"
+```
+
+停止脚本会结束两路AI、RTSP和循环录像程序，并使最后一段MP4完成封装。复制录像或切换模型前，应先执行停止命令。
+
+## 8. 将录像复制到电脑
+
+### 8.1 Windows PowerShell
+
+```powershell
+New-Item -ItemType Directory -Force "E:\edgeai_records\yolo26s_det_seg"
+
+scp `
+  "root@10.0.0.2:/sdcard/mmcblk0p7/intellix-edgeai-data/recordings/dual/*.mp4" `
+  "E:\edgeai_records\yolo26s_det_seg\"
+```
+
+如果板卡IP、用户或 `STATE_ROOT` 不同，请替换为实际值。
+
+## 9. 可调参数
+
+lane0可使用 `CONF_THRESHOLD`、`TOP_K` 和 `TRACK_CLASS_ID` 调整检测与跟踪。lane1的检测阈值和分割显示由模型配置及后处理脚本控制。
+
+## 10. 技术说明
+
+- lane0使用canvas0和stream0；
+- lane1使用canvas1和stream1；
+- 两路AI共享VP、DDR和CPU资源；
+- 不保证两路AI都达到30 FPS；
+- 两路OSD使用不同显示缓冲区，避免结果相互影响；
+- 视频画面均为1920×1080；
+- 视频输出帧率不等于AI实际推理帧率；
+- 两路模型输入均为416×416。实例分割会输出目标框和像素级掩膜，效果受目标尺寸、边界清晰度和光照影响。
+- 实际性能和资源占用以目标板测试结果为准。
+
+## 11. 常见问题
+
+### 11.1 脚本提示权限不足
+
+重新执行第3.3节中的权限命令。
+
+### 11.2 提示模型文件不存在
+
+```sh
+ls -lh "$MODEL_ROOT/lane0/model/model.bin"
+ls -lh "$MODEL_ROOT/lane1/model/model.bin"
+```
+
+### 11.3 只有一路画面
+
+检查两个摄像头及排线、两路RTSP端口，以及 `loop_cam0.log` 和 `loop_cam1.log`。建议停止后重启板卡并重新启动。
+
+### 11.4 只有一路显示AI结果
+
+检查lane0和lane1日志是否持续更新。
+
+### 11.5 VLC无法连接
+
+检查电脑与开发板网络、板卡IP、两个RTSP端口和对应日志。
+
+### 11.6 录像文件无法播放
+
+先执行第7节的停止命令，使MP4完成封装，再复制录像。
+
+### 11.7 存储空间不足
+
+```sh
+df -h "$STATE_ROOT"
+du -sh "$STATE_ROOT"
+```
+
+## 12. 相关文件
+
+| 文件 | 说明 |
+| :--- | :--- |
+| `manifest.json` | 双路模型组合和视频映射信息 |
+| `config/video.env` | 双路摄像头配置 |
+| `run_dual.sh` | 两路AI运行入口 |
+| `preflight.sh` | 双路运行环境检查 |
+| `prepare_video.sh` | 双路视频资源准备 |
+| `lane0/` | 第一路模型和运行文件 |
+| `lane1/` | 第二路模型和运行文件 |
+| `SHA256SUMS.txt` | 文件完整性校验信息 |
+
+统一启动和停止脚本分别为 `extensions/run_dual_all.sh` 和 `extensions/stop_dual_all.sh`。

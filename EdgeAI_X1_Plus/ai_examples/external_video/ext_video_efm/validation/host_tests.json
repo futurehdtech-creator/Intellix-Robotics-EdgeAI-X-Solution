@@ -1,0 +1,41 @@
+{
+  "scope": "host only",
+  "target_inference": false,
+  "efm_hardware": false,
+  "rtsp_input": false,
+  "rtsp_output": false,
+  "core": "PASS: inverse letterbox/mask, same-frame NV12 draw/mosaic, padded ME, source PTS gaps and discontinuities",
+  "color_conversion": "PASS: BT709 limited NV12 to full-range RGB, black/white/red, model-size resize",
+  "mp4_decode": {
+    "passed": true,
+    "codec": "H264, B frames",
+    "frames": 6,
+    "source_pts_ns": [
+      0,
+      100000000,
+      200000000,
+      300000000,
+      400000000,
+      500000000
+    ],
+    "nv12_bytes": 518400,
+    "stdout": "completed frames=6 efm=0"
+  },
+  "overwrite_guard": true,
+  "catalog_profiles_verified": 16,
+  "launcher_profiles_tested": 16,
+  "wrong_model_rejected": true,
+  "source_hashes": {
+    "source/color_resize.hpp": "520aa4855fdbfaaafdc2a6ae57a09f5317decdb55edcf9316ae85e2df54e3f6f",
+    "source/common.hpp": "735dbe8813b300a535138be1cff15373ada735d5bd244538b49da939fabfe5f7",
+    "source/efm_sink.hpp": "108f05fa24f4b31ff18445cb5ec193dce89e18b004426ed13494fc589184fb30",
+    "source/gst_reader.hpp": "d39968caadef1bdd13adfc0a3344eb3f0e7f618583a3ac11b69002ea46f0551f",
+    "source/main.cpp": "e4dccb61f5adbd54cd93719d4ebba33a3b12793df1fd02cf9e3f3156003ee3c5",
+    "source/model.hpp": "39c66924f9068dfda62dbabc239b2c8648f43c1f50234708b864fc9aa28c5f2b",
+    "templates/run.sh": "2a1ae0ec78a0ab18b09e08e608a1d5ff18e3b0f9380330b4d3557c0bcf472a2a",
+    "tests/test_color.cpp": "eae59d4370705ca9765caea7b6cce54bd9468be1398993129d440e4fefe212a3",
+    "tests/test_core.cpp": "b29f26e15e2d90c86cd34cc5d905b34f5360d34919096bfe5e315f6a8c8b183c"
+  },
+  "catalog_sha256": "ac291adf417e6537f28351b6167605d8ef9daf2f941abbdcdbcd1d0a7a9697e9",
+  "passed": true
+}

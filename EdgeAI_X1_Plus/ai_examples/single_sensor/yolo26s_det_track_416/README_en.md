@@ -1,114 +1,255 @@
-﻿# yolo26s_det_track_416 YOLO26s object detection and person tracking
+# YOLO26s Object Detection and Tracking
 
-## 1 Overview
+## 1. Model Description
 
-- Function: YOLO26s object detection and person tracking
-- Video input: 1920×1080
-- Model input: 416×416
-- Canvas: 1
-- Stream: 1
-- RTSP: `rtsp://10.0.0.2:8558/det`
+This example uses the YOLO26s model for single-camera object detection and tracking on the EdgeAI X1 Plus development board. It displays bounding boxes, classes, and confidence scores, and assigns tracking IDs to people. Tracking results can support higher-level applications such as object counting and trajectory analysis, but this example does not include complete business-statistics logic.
 
-Detects 80 COCO classes and tracks the person class by default.
+## 2. Model Directory
 
-## 2 Deployment and first-time permissions
+After cloning the complete repository, this model is located at:
 
-Extract the complete suite to `/sdcard/mmcblk0p7/suite_test`. Verify the model directory first:
+```text
+<repository-clone-directory>/EdgeAI_X1_Plus/ai_examples/single_sensor/yolo26s_det_track_416
+```
+
+For normal camera examples, use the unified entry point:
+
+```text
+extensions/run_rtsp_record_ai.sh
+```
+
+This entry point prepares the video pipeline, runs the model, starts an RTSP video stream with AI results, and performs loop recording on the board.
+
+## 3. Prerequisites
+
+### 3.1 Hardware and Environment Requirements
+
+- EdgeAI X1 Plus development board;
+- A correctly connected camera;
+- Available storage space on the board;
+- A computer with network access to the development board;
+- VLC or another RTSP-compatible player.
+
+### 3.2 Set Paths
+
+The following example assumes that the complete repository is located at:
+
+```text
+/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution
+```
+
+Run the following commands on the development board:
 
 ```sh
-ssh root@10.0.0.2
-ls -ld /sdcard/mmcblk0p7/suite_test/single/yolo26s_det_track_416
+REPOSITORY_ROOT=/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution
+AI_EXAMPLES_ROOT="$REPOSITORY_ROOT/EdgeAI_X1_Plus/ai_examples"
+MODEL_ROOT="$AI_EXAMPLES_ROOT/single_sensor/yolo26s_det_track_416"
+STATE_ROOT=/sdcard/mmcblk0p7/intellix-edgeai-data
+
+export REPOSITORY_ROOT AI_EXAMPLES_ROOT MODEL_ROOT STATE_ROOT
 ```
 
-After the first extraction or after replacing files, run:
+If the repository is located elsewhere, change only `REPOSITORY_ROOT` to the actual path. Verify the model directory:
 
 ```sh
-cd /sdcard/mmcblk0p7/suite_test
-chmod +x extensions/*.sh
-chmod +x board_support/bin/* board_support/scripts/*.sh
-chmod +x single/yolo26s_det_track_416/run.sh
-chmod +x single/yolo26s_det_track_416/prepare_video.sh
-chmod +x single/yolo26s_det_track_416/preflight.sh
-chmod +x single/yolo26s_det_track_416/bin/* single/yolo26s_det_track_416/tools/*
+test -d "$MODEL_ROOT" && echo "model directory OK"
 ```
 
-## 3 Start
+### 3.3 Set Execute Permissions
 
-Reboot first when switching from a dual-lane or face case:
+Run the following commands after the first clone, copy, extraction, or file replacement:
 
 ```sh
-sync && reboot
+chmod 755 \
+  "$AI_EXAMPLES_ROOT/extensions/run_rtsp_record_ai.sh" \
+  "$AI_EXAMPLES_ROOT/extensions/status_rtsp_record_ai.sh" \
+  "$AI_EXAMPLES_ROOT/extensions/stop_rtsp_record_ai.sh"
+
+find "$MODEL_ROOT" -type f -name '*.sh' -exec chmod 755 {} +
+find "$MODEL_ROOT/bin" -type f -exec chmod 755 {} +
+find "$MODEL_ROOT/tools" -type f -exec chmod 755 {} +
+find "$AI_EXAMPLES_ROOT/extensions/board_support/bin" -type f -exec chmod 755 {} +
+find "$AI_EXAMPLES_ROOT/extensions/board_support/scripts" \
+  -type f -name '*.sh' -exec chmod 755 {} +
 ```
 
-Reconnect and run:
+## 4. Start the Model
+
+If the board has just run a dual-camera model, external video, face mosaic, or another function with a different video-memory configuration, stop the previous function and reboot the board first. After logging in again, set the path variables from Section 3.2.
 
 ```sh
-sh /sdcard/mmcblk0p7/suite_test/extensions/run_rtsp_record_ai.sh yolo26s_det_track_416 1 1 8558 /det
+AI_EXAMPLES_ROOT="$AI_EXAMPLES_ROOT" \
+STATE_ROOT="$STATE_ROOT" \
+sh "$AI_EXAMPLES_ROOT/extensions/run_rtsp_record_ai.sh" \
+  yolo26s_det_track_416 \
+  1 \
+  1 \
+  8558 \
+  /det
 ```
 
-This starts the video chain, AI application, RTSP streaming and loop recording.
+The arguments are the model name, Canvas ID, Stream ID, RTSP port, and RTSP mount path. The launcher checks the files, prepares the video pipeline, runs AI, starts RTSP output and loop recording, and performs a status self-check.
 
-## 4 View the result
+## 5. View AI Results
 
-Method 1: start VLC from Windows Command Prompt:
-
-```cmd
-vlc.exe --rtsp-tcp "rtsp://10.0.0.2:8558/det"
-```
-
-Method 2: in VLC, select **Media > Open Network Stream** and enter:
+Assuming that the development board IP address is `10.0.0.2`, the RTSP URL is:
 
 ```text
 rtsp://10.0.0.2:8558/det
 ```
 
-Expected result: object boxes and person tracking IDs.
+Replace the IP address if the board uses a different one.
 
-## 5 Recording, stop and export
+### 5.1 VLC Graphical Interface
 
-The board keeps up to five 5-second recordings and overwrites the oldest file:
+In VLC, select **Media > Open Network Stream**, then enter the RTSP URL above.
 
-```text
-/sdcard/mmcblk0p7/suite_test/recD_000000NN.mp4
-```
-
-Stop before copying so the final MP4 trailer is written:
+### 5.2 VLC Command Line
 
 ```sh
-sh /sdcard/mmcblk0p7/suite_test/extensions/stop_rtsp_record_ai.sh
+vlc --rtsp-tcp "rtsp://10.0.0.2:8558/det"
 ```
 
-Export from Windows:
+The normal display should show object bounding boxes, classes, confidence scores, and person tracking IDs. Actual results are affected by lighting, distance, occlusion, object size, and motion blur.
 
-```cmd
-mkdir records\single
-scp root@10.0.0.2:/sdcard/mmcblk0p7/suite_test/recD_*.mp4 records\single\
-vlc.exe records\single\recD_00000001.mp4
+## 6. Recordings, Logs, and Output
+
+### 6.1 Loop Recording
+
+Recording directory:
+
+```text
+$STATE_ROOT/recordings/single/
 ```
 
-## 6 Technical notes
+Recording files are usually named `recD_*.mp4`. Segmented loop recording is enabled by default. Stop the model before copying recordings so that the final MP4 file is properly finalized.
 
-- Ordinary single-lane cases use the existing 1080p canvas and do not use the EFM path.
-- Encoder FPS is not the same as measured AI inference FPS.
-- Lighting, distance, occlusion and motion blur affect model results.
-- Measure actual speed and resource use on the target board.
+```sh
+find "$STATE_ROOT/recordings/single" \
+  -type f -name 'recD_*.mp4' -exec ls -lh {} \;
+```
 
-## 7 Logs and output
+### 6.2 AI Log
 
-- AI log: `/sdcard/mmcblk0p7/suite_test/logs/ai_yolo26s_det_track_416.log`
-- RTSP/recording log: `/sdcard/mmcblk0p7/suite_test/logs/loop_8558.log`
-- AI output: `/sdcard/mmcblk0p7/suite_test/ai_out/`
+```text
+$STATE_ROOT/logs/ai_yolo26s_det_track_416.log
+```
 
-## 8 Troubleshooting
+```sh
+tail -100 "$STATE_ROOT/logs/ai_yolo26s_det_track_416.log"
+```
 
-- `[MISS]`: verify the file and restore execute permissions.
-- VLC cannot connect: verify network access to 10.0.0.2 and inspect the startup logs.
-- Video without AI results: inspect the AI log, Canvas/Stream mapping and scene content.
-- MP4 cannot play: stop recording before copying the file.
+### 6.3 RTSP and Recording Log
 
-## 9 Related files
+```text
+$STATE_ROOT/logs/loop_8558.log
+```
 
-- `board_support/scripts/cv75_run_2_vin_imx678_imx662.sh`: video startup script.
-- `board_support/bin/test-venccap-rtsp-loop-record`: RTSP and loop-recording program.
+```sh
+tail -100 "$STATE_ROOT/logs/loop_8558.log"
+```
 
-For board connection, networking and SSH login, see Chapters 2 and 3 of the EdgeAI X1 Plus Quick Start Guide.
+### 6.4 AI Output
+
+```text
+$STATE_ROOT/output/
+```
+
+## 7. Stop the Model
+
+```sh
+STATE_ROOT="$STATE_ROOT" \
+sh "$AI_EXAMPLES_ROOT/extensions/stop_rtsp_record_ai.sh"
+```
+
+Stop the model before copying recordings, switching models, or adjusting the video pipeline.
+
+## 8. Copy Recordings to a Computer
+
+The following example assumes a board IP address of `10.0.0.2`, the `root` user, and the default `STATE_ROOT`.
+
+### 8.1 Windows PowerShell
+
+```powershell
+New-Item -ItemType Directory -Force "E:\edgeai_records\yolo26s_det_track_416"
+
+scp `
+  "root@10.0.0.2:/sdcard/mmcblk0p7/intellix-edgeai-data/recordings/single/recD_*.mp4" `
+  "E:\edgeai_records\yolo26s_det_track_416\"
+```
+
+## 9. Adjustable Parameters
+
+Common parameters include CONF_THRESHOLD (default: 0.25), TOP_K (default: 200), and TRACK_CLASS_ID (default: 0, the person class). Raising the confidence threshold can reduce false detections but may increase missed detections.
+
+## 10. Technical Notes
+
+The model input size is 416×416 and the video frame is 1920×1080. The detector supports letterbox preprocessing and SDK MOT tracking. Tracking IDs may change after occlusion or when an object leaves and re-enters the frame.
+
+The model manifest currently specifies `cv75_board_tested: false`, which means that the board-validation status in the manifest has not yet been updated. Use actual validation results from the target board before release.
+
+## 11. Troubleshooting
+
+### 11.1 Script Reports Insufficient Permissions
+
+Repeat the permission commands in Section 3.3 and check:
+
+```sh
+ls -l \
+  "$AI_EXAMPLES_ROOT/extensions/run_rtsp_record_ai.sh" \
+  "$MODEL_ROOT/run.sh"
+```
+
+### 11.2 Model File Not Found
+
+```sh
+ls -lh "$MODEL_ROOT/model/model.bin"
+```
+
+Confirm that the complete model directory has been copied to the development board.
+
+### 11.3 Environment Preflight Check Fails
+
+```sh
+"$MODEL_ROOT/preflight.sh" live
+uname -m
+ls -l /dev/cavalry /dev/iav
+getconf GNU_LIBC_VERSION
+```
+
+This model requires an AArch64 CV75 environment, matching board drivers, and glibc 2.38 or later.
+
+### 11.4 VLC Cannot Connect
+
+Confirm that the computer can reach the development board, the board IP address is correct, port 8558 is listening, and `$STATE_ROOT/logs/loop_8558.log` contains no relevant errors.
+
+### 11.5 Video Is Present but Expected AI Results Are Missing
+
+Confirm that the scene matches the model's intended use, the AI process is still running, logs continue to update, the Canvas ID and Stream ID are correct, and the thresholds are not set too high.
+
+### 11.6 Recording File Cannot Be Played
+
+Run the stop command in Section 7 to finalize the recording file before copying it.
+
+### 11.7 Insufficient Storage Space
+
+```sh
+df -h "$STATE_ROOT"
+du -sh "$STATE_ROOT"
+```
+
+Remove logs, recordings, and test output that are no longer needed.
+
+## 12. Related Files
+
+| File | Description |
+| :--- | :--- |
+| `manifest.json` | Model, input/output, and runtime-environment information |
+| `config/model.env` | Model type and runtime-program configuration |
+| `config/video.env` | Camera and EFM configuration |
+| `run.sh` | Model runtime entry point |
+| `preflight.sh` | Board-environment check |
+| `prepare_video.sh` | Video-resource preparation |
+| `SHA256SUMS.txt` | File-integrity verification information |
+
+The unified video-pipeline entry point is `extensions/run_rtsp_record_ai.sh`; the status and stop scripts are `extensions/status_rtsp_record_ai.sh` and `extensions/stop_rtsp_record_ai.sh`, respectively.

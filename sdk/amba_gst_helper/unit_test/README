@@ -1,0 +1,5 @@
+This is placehold for unit test for this gstreamer helper library
+
+added by bob 02052026
+ test-uri-dec-inference -u rtsp://10.0.0.2/stream1 -m /sdcard/mmcblk0p7/yolov5s_sdk252/cv75/cv75_cavalry3.0.4_onnx_yolov5s_fx16.bin -l /sdcard/mmcblk0p7/yolov5s_sdk252/cv75/label_coco_80.txt  -T "in_n
+ame:images,out_name:997+1017+1037,nn_out_f32:1" -P amba_yolov5

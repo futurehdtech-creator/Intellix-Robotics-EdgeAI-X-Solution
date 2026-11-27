@@ -1,0 +1,63 @@
+CHIP			?= $(shell cat /proc/device-tree/compatible | awk -F',' '{print $$NF}' | tr -d '\0')
+LOCAL_PATH		:= .
+
+#############################################################################################################
+LOCAL_SRCS					:= $(shell find $(LOCAL_PATH) -type f -name "*.c" | grep -E 'test_eazyai.c|nn_input|nn_preprocess|nn_inference|nn_postprocess|nn_show_results|file_parser|params_parser|test_eazyai_params|utils')
+LOCAL_OBJS					:= test_eazyai
+#############################################################################################################
+
+#############################################################################################################
+LOCAL_DISPLAY_SRCS			:= $(shell find $(LOCAL_PATH) -type f -name "test_eazyai_display.c")
+LOCAL_DISPLAY_OBJS			:= test_eazyai_display
+#############################################################################################################
+
+#############################################################################################################
+LOCAL_NN_STRESS_SRCS    := $(shell find $(LOCAL_PATH) -type f -name "test_eazyai_nn_stress.cpp")
+LOCAL_NN_STRESS_OBJS    := test_eazyai_nn_stress
+#############################################################################################################
+
+
+LOCAL_CFLAGS    := $(shell rpm --eval %{optflags}) \
+			$(shell pkg-config  --cflags $(CHIP)-sdk-generic-header) \
+			$(shell pkg-config  --cflags opencv4) \
+			$(shell pkg-config --cflags $(CHIP)-cavalry-header) \
+			$(shell pkg-config --cflags libamba-eazyai-$(CHIP)) \
+			-I$(LOCAL_PATH)/nn_input -I$(LOCAL_PATH)/nn_preprocess \
+			-I$(LOCAL_PATH)/nn_inference -I$(LOCAL_PATH)/nn_postprocess \
+			-I$(LOCAL_PATH)/nn_show_results -I$(LOCAL_PATH)/nn_arm_task \
+			-I$(LOCAL_PATH)/utils -I$(LOCAL_PATH) \
+			-I$(LOCAL_PATH)/nn_arm_task \
+			-I$(LOCAL_PATH)/nn_arm_task/common \
+			-I$(LOCAL_PATH)/nn_arm_task/save_cvflow_out_to_file
+
+LOCAL_LDFLAGS   := $(shell rpm --eval %{build_ldflags}) \
+			$(shell pkg-config --libs libamba-eazyai-utils-$(CHIP)) \
+			$(shell pkg-config --libs libamba-eazyai-$(CHIP)) \
+			$(shell pkg-config --libs libamba-eazyai-comm-$(CHIP)) \
+			$(shell pkg-config --libs libamba-eazyai-accl-$(CHIP)) \
+			$(shell pkg-config --libs libamba-eazyai-postprocess-$(CHIP)) \
+			$(shell pkg-config --libs libamba-eazyai-arm-postprocess-$(CHIP)) \
+			$(shell pkg-config --libs libamba-eazyai-draw-$(CHIP)) \
+			$(shell pkg-config --libs opencv4) \
+			$(shell pkg-config --libs libamba-cavalry-mem-$(CHIP)) \
+			$(shell pkg-config --libs lua) \
+			$(shell pkg-config --libs libamba-vproc-$(CHIP)) \
+			-lpthread
+
+default:			$(LOCAL_OBJS) $(LOCAL_DISPLAY_OBJS) $(LOCAL_NN_STRESS_OBJS)
+
+$(LOCAL_OBJS): $(LOCAL_SRCS)
+						gcc  $(LOCAL_CFLAGS) $^ -o $@ $(LOCAL_LDFLAGS)
+$(LOCAL_DISPLAY_OBJS): $(LOCAL_DISPLAY_SRCS)
+						gcc  $(LOCAL_CFLAGS) $^ -o $@ $(LOCAL_LDFLAGS)
+$(LOCAL_NN_STRESS_OBJS): $(LOCAL_NN_STRESS_SRCS)
+						g++  $(LOCAL_CFLAGS) $^ -o $@ $(LOCAL_LDFLAGS)
+
+install:
+			mkdir -p $(DESTDIR)$(BIN_DIR)
+			install -s -m0755 $(LOCAL_TARGET)  $(DESTDIR)$(BIN_DIR)
+
+clean:
+			rm -rf $(LOCAL_OBJS) $(LOCAL_DISPLAY_OBJS) $(LOCAL_NN_STRESS_OBJS)
+
+.PHONY:		all clean

@@ -1,0 +1,13 @@
+{
+  "passed": true,
+  "board_access": false,
+  "normal_flags_verified": true,
+  "six_run_summary_verified": true,
+  "overwrite_rejected": true,
+  "regression_and_diagnostic_runs_rejected": true,
+  "source_hashes": {
+    "tools/compare_board_speed.sh": "d4b396e257b9327c6b9e820f6aaacf9a44eb0d2ff69e80fc3b36d075364f575d",
+    "tools/compare_board_speed.py": "117423012f7ee38727471778caaf9d8729df4d6d385e36912702cde7ab481ab9",
+    "scripts/test_performance_tools.py": "079061d85d94857aa2ff875d8eaaa6c35ba74b86097bf6dd56e786fe0d47422d"
+  }
+}

@@ -1,0 +1,135 @@
+{
+  "elf_files": [
+    {
+      "file": "bin/ext_video_efm",
+      "sha256": "b799519e85fc9ad763b97099c357e52ced12b171e3bc1fea839a7c444785ba8d",
+      "needed": [
+        "libeazyai.so.0",
+        "libeazyai_postprocess.so.0",
+        "libiav_efm.so.1",
+        "libgstapp-1.0.so.0",
+        "libgstvideo-1.0.so.0",
+        "libgstbase-1.0.so.0",
+        "libgstreamer-1.0.so.0",
+        "libgobject-2.0.so.0",
+        "libglib-2.0.so.0",
+        "libstdc++.so.6",
+        "libm.so.6",
+        "libgcc_s.so.1",
+        "libc.so.6"
+      ]
+    },
+    {
+      "file": "runtime/libeazyai.so.0",
+      "sha256": "72e8ab4ec4a17ccc90ce0ea8579b44d2f154baa0b7a86d1df923263b416150fa",
+      "needed": [
+        "libnnctrl.so.3",
+        "libcavalry_mem.so.0",
+        "libvproc.so.3",
+        "libc.so.6",
+        "ld-linux-aarch64.so.1"
+      ]
+    },
+    {
+      "file": "runtime/libeazyai_postprocess.so.0",
+      "sha256": "224ced3c7ca435b39747dd2f704ee6f6cc7689dc7b45d359f23ce7f2ce2e52a2",
+      "needed": [
+        "libopencv_core.so.409",
+        "libopencv_imgproc.so.409",
+        "libstdc++.so.6",
+        "libm.so.6",
+        "libgomp.so.1",
+        "libgcc_s.so.1",
+        "libc.so.6",
+        "ld-linux-aarch64.so.1"
+      ]
+    },
+    {
+      "file": "runtime/libstdc++.so.6",
+      "sha256": "b31327bd99e415b042f6a6c5c653fb00321c677ccbf663907a13cae8e9d4e2e1",
+      "needed": [
+        "libm.so.6",
+        "libc.so.6",
+        "libgcc_s.so.1"
+      ]
+    },
+    {
+      "file": "runtime/libgcc_s.so.1",
+      "sha256": "67109a4622c236e6de55909af8915abb17dcfd86421e199cbaa38f7238db6e06",
+      "needed": [
+        "libc.so.6"
+      ]
+    },
+    {
+      "file": "runtime/libopencv_core.so.409",
+      "sha256": "7931e7f802a7c9d8ce538ff21659c0f9239e6ee6e59437bf48e76f5ca88a7096",
+      "needed": [
+        "libz.so.1",
+        "libtbb.so.12",
+        "libstdc++.so.6",
+        "libm.so.6",
+        "libgcc_s.so.1",
+        "libc.so.6",
+        "ld-linux-aarch64.so.1"
+      ]
+    },
+    {
+      "file": "runtime/libopencv_imgproc.so.409",
+      "sha256": "9a021cb1b2588b8221153b37494c0b39ace3b43724625eaa0d570e5e10351d82",
+      "needed": [
+        "libopencv_core.so.409",
+        "libstdc++.so.6",
+        "libm.so.6",
+        "libgcc_s.so.1",
+        "libc.so.6",
+        "ld-linux-aarch64.so.1"
+      ]
+    },
+    {
+      "file": "runtime/libgomp.so.1",
+      "sha256": "b644dbf4dc26b9b6916f7e3aafb78a799f60d8a1dc3ccd6476165d63a33e02bf",
+      "needed": [
+        "libc.so.6"
+      ]
+    },
+    {
+      "file": "runtime/libz.so.1",
+      "sha256": "1f9a32343d9da37aed9d546f5253c076682c0f3558d666aed1b1b75521759ac1",
+      "needed": [
+        "libc.so.6",
+        "ld-linux-aarch64.so.1"
+      ]
+    },
+    {
+      "file": "runtime/libtbb.so.12",
+      "sha256": "eb869ab7625aa16f8dbeabf37c2a4785fa0d0fe039fa293d77410ef4b84f3129",
+      "needed": [
+        "libstdc++.so.6",
+        "libm.so.6",
+        "libgcc_s.so.1",
+        "libc.so.6",
+        "ld-linux-aarch64.so.1"
+      ]
+    }
+  ],
+  "external_platform_dependencies": [
+    "ld-linux-aarch64.so.1",
+    "libc.so.6",
+    "libcavalry_mem.so.0",
+    "libglib-2.0.so.0",
+    "libgobject-2.0.so.0",
+    "libgstapp-1.0.so.0",
+    "libgstbase-1.0.so.0",
+    "libgstreamer-1.0.so.0",
+    "libgstvideo-1.0.so.0",
+    "libiav_efm.so.1",
+    "libm.so.6",
+    "libnnctrl.so.3",
+    "libvproc.so.3"
+  ],
+  "max_glibc_required": "2.38",
+  "application_isa": "-march=armv8-a; new executable cross-compiled for both targets",
+  "private_library_isa": "Existing matching chip runtime reused; full CPU/ISA load validation pending on actual board",
+  "gstreamer": "Board GStreamer >=1.22 plus actual source codec plugins. SDK cortex-a76 libraries are link inputs only, not shipped.",
+  "efm": "Board libiav_efm.so.1 matching current firmware/SDK; DSPv6 EFM ABI requires board validation"
+}

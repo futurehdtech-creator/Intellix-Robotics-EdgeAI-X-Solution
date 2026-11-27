@@ -1,0 +1,95 @@
+{
+  "passed": true,
+  "scope": "host real RTSP/TCP late repeated packet loss baseline and B frames; no board/EFM or target speed claim",
+  "records": [
+    {
+      "reader": "v18",
+      "profile": "baseline",
+      "frames": 240,
+      "non_reference_frames": 0,
+      "bad_indices": [],
+      "strict_pts": true,
+      "rtp_injected_loss": 18,
+      "guard_observed_missing": 0,
+      "first_loss_after_packet": 300,
+      "source_sha256": "8bff01873b27587ad7d10cfff20fd4981e1f0c597c94e44c857250e172d95928",
+      "health": [
+        "RTSP_HEALTH packet_loss_events=0 corrupt_raw_dropped=0 raw_queue_overruns=0 nonincreasing_raw_pts_dropped=0 counters=local-observations-not-total-network-loss"
+      ]
+    },
+    {
+      "reader": "v19",
+      "profile": "baseline",
+      "frames": 240,
+      "non_reference_frames": 0,
+      "bad_indices": [],
+      "strict_pts": true,
+      "rtp_injected_loss": 18,
+      "guard_observed_missing": 18,
+      "first_loss_after_packet": 300,
+      "source_sha256": "8bff01873b27587ad7d10cfff20fd4981e1f0c597c94e44c857250e172d95928",
+      "health": [
+        "H264_GUARD active=1 alignment=au format=avc length_size=4 recovery=IDR-without-observed-damage ref_chain=frame_num fail_closed=1",
+        "RTSP_HEALTH packet_loss_events=0 corrupt_raw_dropped=0 raw_queue_overruns=0 nonincreasing_raw_pts_dropped=0 h264_rtp_missing=18 h264_resets=8 h264_au_dropped=84 h264_idrs=10 h264_malformed_or_damaged=3 h264_ref_missing=0 h264_ref_checked=230 h264_ref_unchecked=0 counters=local-observations-not-total-network-loss"
+      ]
+    },
+    {
+      "reader": "v18",
+      "profile": "bframes",
+      "frames": 240,
+      "non_reference_frames": 0,
+      "bad_indices": [],
+      "strict_pts": true,
+      "rtp_injected_loss": 18,
+      "guard_observed_missing": 0,
+      "first_loss_after_packet": 300,
+      "source_sha256": "71efb6c1979c327c1aab1957293c6f064c24ec499d829336e07f19a3e34aa150",
+      "health": [
+        "RTSP_HEALTH packet_loss_events=0 corrupt_raw_dropped=0 raw_queue_overruns=0 nonincreasing_raw_pts_dropped=0 counters=local-observations-not-total-network-loss"
+      ]
+    },
+    {
+      "reader": "v19",
+      "profile": "bframes",
+      "frames": 240,
+      "non_reference_frames": 0,
+      "bad_indices": [],
+      "strict_pts": true,
+      "rtp_injected_loss": 18,
+      "guard_observed_missing": 18,
+      "first_loss_after_packet": 300,
+      "source_sha256": "71efb6c1979c327c1aab1957293c6f064c24ec499d829336e07f19a3e34aa150",
+      "health": [
+        "H264_GUARD active=1 alignment=au format=avc length_size=4 recovery=IDR-without-observed-damage ref_chain=frame_num fail_closed=1",
+        "RTSP_HEALTH packet_loss_events=0 corrupt_raw_dropped=0 raw_queue_overruns=0 nonincreasing_raw_pts_dropped=0 h264_rtp_missing=18 h264_resets=8 h264_au_dropped=85 h264_idrs=9 h264_malformed_or_damaged=3 h264_ref_missing=0 h264_ref_checked=154 h264_ref_unchecked=0 counters=local-observations-not-total-network-loss"
+      ]
+    }
+  ],
+  "source_hashes": {
+    "source/efm_pixels.hpp": "f7a99fb3202a12e729313771f67bde32e662c25403f8c824980e5e8272db591b",
+    "source/model.hpp": "d833d49ef6104bf11e10e96d50492dd07fb3c6a55c3b8186c83ac9932fdebc58",
+    "source/main.cpp": "763964fd8dd53a30cd340ad495e4d6a0a2566b34601a2024f3dca0d1adced63a",
+    "source/efm_state.hpp": "2ee64552d51479967479e0013709fb2b03f55ffcd40e09ee4b44bc471e443d58",
+    "source/common.hpp": "735dbe8813b300a535138be1cff15373ada735d5bd244538b49da939fabfe5f7",
+    "source/pipeline.hpp": "2f039e64985b58edeb214f60c1935bff46a26547635a27dee9197ab107c71d4b",
+    "source/h264_slice.hpp": "6c29e32c229571d9639b805a613cc0ab24d140d5cc92e00b5d20d94da47fbe3a",
+    "source/frame_prefetch.hpp": "03f61255548d2f89aad13e612922cb681281b3db6b34db52d709746013c0e5ed",
+    "source/probe_efm.cpp": "e3f8e2bdfa304b92bff3dd9f00dbc814c2684664383715bdd6b69da7836c016c",
+    "source/render.hpp": "ea37b1e09a084dfd4c11a207a4782f7d3dc75b783bc515a889fada3389cd48c7",
+    "source/h264_guard.hpp": "d8bdec9c159e57b647aab1fdeb0215b1422560698e6b1d181bdf23934b835200",
+    "source/color_resize.hpp": "d2d2207dd8358ea6cfca1ad73e1d0bb284be830491fcb844392fe0e3fe542950",
+    "source/fast_tensor.hpp": "5735f9cd800abc7b4e4d8766e7211caf432bae6d02ce793877338f2ce4073294",
+    "source/perf.hpp": "60c4a7913f21469d28255cbd0227a9d7054692cbd1c3bf6e93157ab37622a45a",
+    "source/rtsp_input.hpp": "b28639421ffca6e7624b8aaa16564f26abdbdbc013628acf18193f6718814769",
+    "source/fast_pixels.hpp": "08f220887f9384774fcbf3b2141c52f01d7f949dc7ba5580984c08c2e8a48d19",
+    "source/software_decoder.hpp": "7f55486f997179b09ba2fa0aa0b51f4c6cf4ab39f6261dd740177f38ae79b7ff",
+    "source/h264_buffer.hpp": "8ac63659ac21c146460f787e538e5bc1b98177128db1f1c4475fd64160ee8a23",
+    "source/result.hpp": "5dccb6ede0e3e1eed594133c484812d3d4d157b0f6c1a1880cac02b0a747186c",
+    "source/gst_reader.hpp": "e2359fbd1b724e0f3a78b79aa77dd784ce72be896a16f8abeadd23ce868bfaf6",
+    "source/efm_sink.hpp": "42b0500cd24132f771fcc05a78d07f2295e3be6299932f6a8ae5897088fab926",
+    "source/prepared_input.hpp": "c7e09f52341c66590b8478285ca3f47cd01a86d3f5cd361ba6e7974b4bba9444",
+    "tests/rtsp_reader_probe.cpp": "d02558617735b81f9032c9c14454e847e3e7edf0c62c2504fb390b160d1652ba",
+    "scripts/test_rtsp_integration.py": "646c3a9169fbcd859ab491c6c65e13bc45974aec35a60319c865c11f2a8b2da3",
+    "scripts/test_rtsp_guard_stress.py": "8a9f885908190dc0d5aa9756b1a6741e4c2535dc4b08968cdd69e0a845d4f59b"
+  }
+}

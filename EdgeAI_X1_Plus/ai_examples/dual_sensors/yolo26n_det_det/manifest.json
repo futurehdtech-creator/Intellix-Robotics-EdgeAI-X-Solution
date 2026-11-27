@@ -1,5 +1,5 @@
 {
-  "case": "dual_yolo26n_det",
+  "case": "yolo26n_det_det",
   "target": "cv75",
   "models": [
     "yolo26n_det_track_416",

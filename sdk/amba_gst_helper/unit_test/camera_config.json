@@ -1,0 +1,236 @@
+{
+  "wifi": {
+    "ap_name": "SmartCamera_AP",
+    "default_password": "12345678",
+    "description": "WiFi Access Point settings for the camera"
+  },
+  "network": {
+    "ip_address": "10.0.0.2",
+    "subnet_mask": "255.255.255.0",
+    "gateway": "10.0.0.1",
+    "http_port": 8080,
+    "rtsp_port": 8554,
+    "vod_rtsp_port": 8555,
+    "description": "Network configuration (IP address and ports)"
+  },
+  "npt_settings": {
+    "enabled": true,
+    "server": "pool.ntp.org",
+    "timezone_offset_hours": 0,
+    "description": "NTP settings for time synchronization"
+  },
+  "max_total_enc_performance": {
+    "resolution": 360,
+    "width": 3840,
+    "height": 2160,
+    "fps": 60,
+    "bitrate": 200000000,
+    "description": "Maximum encoding parameters supported by the camera"
+  },
+  "camera": {
+    "resolutions": [
+      {
+        "name": "8Mp30",
+        "width": 3840,
+        "height": 2160,
+        "description": "8M resolution (3840x2160)"
+      },
+      {
+        "name": "1080p60",
+        "width": 1920,
+        "height": 1080,
+        "fps": 60,
+        "description": "Full HD 1080p at 60fps"
+      },
+      {
+        "name": "1080p50",
+        "width": 1920,
+        "height": 1080,
+        "fps": 50,
+        "description": "Full HD 1080p at 50fps"
+      },
+      {
+        "name": "1080p30",
+        "width": 1920,
+        "height": 1080,
+        "fps": 30,
+        "description": "Full HD 1080p at 30fps"
+      },
+      {
+        "name": "720p30",
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "description": "HD 720p at 30fps"
+      }
+    ],
+    "encoders": [
+      {
+        "name": "H.264",
+        "code": "h264",
+        "description": "H.264/AVC video codec"
+      },
+      {
+        "name": "H.265",
+        "code": "h265",
+        "description": "H.265/HEVC video codec"
+      },
+      {
+        "name": "MJPEG",
+        "code": "mjpeg",
+        "description": "Motion JPEG codec"
+      }
+    ],
+    "framerates": [30, 50, 60],
+    "default": {
+      "resolution": "1080p30",
+      "width": 1920,
+      "height": 1080,
+      "encoder": "h264",
+      "bitrate": 8000000,
+      "fps": 30,
+      "stream_type": "rtsp",
+      "description": "Default camera settings (RTSP stream: 1080p30 H.264)"
+    },
+    "max_resolution": {
+      "name": "8M",
+      "width": 3840,
+      "height": 2160,
+      "description": "Maximum supported resolution"
+    },
+    "snapshot": {
+      "resolution": "8M",
+      "width": 3840,
+      "height": 2160,
+      "encoder": "mjpeg",
+      "fps": 5,
+      "format": "jpg",
+      "description": "Snapshot settings (8M MJPEG at 5fps, JPG format)"
+    }
+  },
+  "max_config": {
+    "recording": {
+      "stream": 0,
+      "resolution": "4Kp30",
+      "width": 3840,
+      "height": 2160,
+      "encoder": "h264",
+      "fps": 30,
+      "format": "mp4",
+      "bitrate": 40000000,
+      "description": "Maximum recording: 4Kp30 H.264"
+    },
+    "preview_streaming": {
+      "stream": 1,
+      "resolution": "2Mp30",
+      "width": 1920,
+      "height": 1080,
+      "encoder": "h264",
+      "fps": 30,
+      "bitrate": 8000000,
+      "description": "Maximum preview/streaming: 2Mp30"
+    },
+    "snapshot": {
+      "stream": 2,
+      "resolution": "4Kp5",
+      "width": 3840,
+      "height": 2160,
+      "encoder": "mjpeg",
+      "quality": 90,
+      "fps": 5,
+      "format": "jpg",
+      "bitrate": 40000000,
+      "description": "Maximum burst mode: 4Kp5 MJPEG"
+    }
+  },
+  "current_config": {
+    "recording": {
+      "stream": 0,
+      "resolution": "4Kp30",
+      "width": 3840,
+      "height": 2160,
+      "encoder": "h264",
+      "fps": 30,
+      "format": "mp4",
+      "bitrate": 40000000,
+      "description": "Maximum recording: 4Kp30 H.264"
+    },
+    "preview_streaming": {
+      "stream": 1,
+      "resolution": "2Mp30",
+      "width": 1920,
+      "height": 1080,
+      "encoder": "h264",
+      "fps": 30,
+      "bitrate": 8000000,
+      "description": "Maximum preview/streaming: 2Mp30"
+    },
+    "snapshot": {
+      "stream": 2,
+      "resolution": "4Kp5",
+      "width": 3840,
+      "height": 2160,
+      "encoder": "mjpeg",
+      "quality": 90,
+      "fps": 5,
+      "format": "jpg",
+      "bitrate": 4000000,
+      "description": "Maximum burst mode: 4Kp5 MJPEG"
+    }
+  },
+  "audio": {
+    "encoder": "opus",
+    "enabled": false,
+    "description": "Audio encoding settings (Opus codec)"
+  },
+  "storage": {
+    "sd_card": {
+      "mount_point": "/sdcard/mmcblk0p7",
+      "capacity_gb": 32,
+      "description": "SD card mount point and capacity"
+    },
+    "directories": {
+      "photo": "/sdcard/mmcblk0p7/DCIM/PHOTO",
+      "video": "/sdcard/mmcblk0p7/DCIM/VIDEO",
+      "description": "Storage directories for photos and videos"
+    }
+  },
+  "streaming": {
+    "rtsp": {
+      "enabled": true,
+      "port": 8554,
+      "mount_point": "/live",
+      "url_template": "rtsp://{ip}:{port}{mount_point}",
+      "description": "RTSP streaming configuration"
+    },
+    "vod_rtsp": {
+      "enabled": true,
+      "port": 8555,
+      "mount_point_prefix": "/vod_",
+      "url_template": "rtsp://{ip}:{port}{mount_point}",
+      "description": "VOD (Video On Demand) RTSP streaming configuration"
+    },
+    "rtmp": {
+      "enabled": false,
+      "description": "RTMP streaming configuration (optional)"
+    }
+  },
+  "recording": {
+    "default_bitrate": 80000000,
+    "max_files": 10,
+    "max_file_duration_minutes": 5,
+    "loop_recording": true,
+    "video_format": "mp4",
+    "max_resolution": "4Kp30",
+    "encoder": "h264",
+    "description": "Recording settings (MP4 format, maximum: 4Kp30 H.264)"
+  },
+  "sw_version": "iv_sw_1.0",
+  "sw_last_updated": "20260101",
+  "sdk_version": "Amba_SDK_Lite_v2.5.2",
+  "isp_version": "CV75",
+  "cvflow_version": "v3.2",
+  "hw_version": "iv_hw_1.0",
+  "description": "Camera configuration file for SmartCameraClient"
+}
+

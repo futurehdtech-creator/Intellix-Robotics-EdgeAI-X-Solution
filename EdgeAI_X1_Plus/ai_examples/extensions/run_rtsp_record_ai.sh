@@ -11,10 +11,10 @@
 #   sh run_rtsp_record_ai.sh yolo26s_seg_416  1 1 8562 /seg
 #
 # Overridable environment:
-#   ROOT=<dir>            board working dir   (default /sdcard/mmcblk0p7)
-#   SUITE=<dir>           suite dir           (default $ROOT/suite_test)
-#   VENDOR_START=<script> vendor startup      (default $SUITE/board_support/scripts/cv75_run_2_vin_imx678_imx662.sh)
-#   VENCCAP=<bin>         rtsp/record tool    (default $SUITE/board_support/bin/test-venccap-rtsp-loop-record)
+#   AI_EXAMPLES_ROOT=<dir> automatically derived from this script
+#   BOARD_ROOT=<dir>       board runtime root (default /sdcard/mmcblk0p7)
+#   STATE_ROOT=<dir>       logs/output/recordings (default $BOARD_ROOT/intellix-edgeai-data)
+#   BOARD_SUPPORT_ROOT     default $SCRIPT_DIR/board_support
 #   OVERLAY=auto|64|8     auto: 64MB for det/pose, 8MB for seg/depth
 #   MODE=auto|live|native auto: native+fsync_off for seg/depth
 #   OSD_SYNC=none|auto|pts  (default none)
@@ -36,17 +36,23 @@ SID=${3:-1}
 PORT=${4:-8558}
 MOUNT=${5:-/test}
 
-ROOT=${ROOT:-/sdcard/mmcblk0p7}
-SUITE=${SUITE:-$ROOT/suite_test}
-VENDOR_START=${VENDOR_START:-$SUITE/board_support/scripts/cv75_run_2_vin_imx678_imx662.sh}
-VENCCAP=${VENCCAP:-$SUITE/board_support/bin/test-venccap-rtsp-loop-record}
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+AI_EXAMPLES_ROOT=${AI_EXAMPLES_ROOT:-${SUITE:-$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)}}
+BOARD_ROOT=${BOARD_ROOT:-${ROOT:-/sdcard/mmcblk0p7}}
+STATE_ROOT=${STATE_ROOT:-$BOARD_ROOT/intellix-edgeai-data}
+BOARD_SUPPORT_ROOT=${BOARD_SUPPORT_ROOT:-$SCRIPT_DIR/board_support}
+VENDOR_START=${VENDOR_START:-$BOARD_SUPPORT_ROOT/scripts/cv75_run_2_vin_imx678_imx662.sh}
+VENCCAP=${VENCCAP:-$BOARD_SUPPORT_ROOT/bin/test-venccap-rtsp-loop-record}
 OSD_SYNC=${OSD_SYNC:-none}
 OVERLAY=${OVERLAY:-auto}
 MODE=${MODE:-auto}
 
-PKGDIR=$SUITE/single/$PKG
-LOGDIR=$SUITE/logs
-LOOP=$SUITE/loop_${PORT}.sh
+PKGDIR=$AI_EXAMPLES_ROOT/single_sensor/$PKG
+LOGDIR=$STATE_ROOT/logs
+RUN_DIR=$STATE_ROOT/run
+RECORD_DIR=$STATE_ROOT/recordings/single
+AI_OUT=$STATE_ROOT/output
+LOOP=$RUN_DIR/loop_${PORT}.sh
 PORTHEX=$(printf '%04X' "$PORT")
 
 case "$PKG" in
@@ -62,14 +68,15 @@ case "$PKG" in
   *)       NET= ;;
 esac
 
-mkdir -p "$SUITE/recD" "$SUITE/ai_out" "$LOGDIR"
+mkdir -p "$RECORD_DIR" "$AI_OUT" "$LOGDIR" "$RUN_DIR"
 
 echo "============================================================"
 echo " CV75 single-lane test"
 echo "   PKG=$PKG  canvas=$CID  stream=$SID  rtsp=:$PORT$MOUNT"
 echo "   overlay=${OVERLAY}MB  mode=$MODE  osd_sync=$OSD_SYNC"
-echo "   ROOT=$ROOT"
-echo "   SUITE=$SUITE"
+echo "   AI_EXAMPLES_ROOT=$AI_EXAMPLES_ROOT"
+echo "   BOARD_ROOT=$BOARD_ROOT"
+echo "   STATE_ROOT=$STATE_ROOT"
 echo "============================================================"
 
 # ---------- [0/7] preflight ----------
@@ -101,7 +108,7 @@ sleep 2
 
 # ---------- [2/7] init + sensors ----------
 echo "===== [2/7] init + sensor drivers ====="
-cd "$ROOT" || exit 1
+cd "$BOARD_ROOT" || exit 1
 init.sh --na
 test_aaa_service -a &
 sleep 1
@@ -140,11 +147,11 @@ grep IAV_PART_OVERLAY /proc/ambarella/cma 2>/dev/null
 echo "===== [5/7] release bitstream + start RTSP/recording ====="
 pkill -9 -f rtsp_server 2>/dev/null
 sleep 1
-rm -f "$SUITE"/recD_*.mp4
+rm -f "$RECORD_DIR"/recD_*.mp4
 
 cat > "$LOOP" <<EOF
 #!/bin/sh
-exec $VENCCAP --port $PORT --mount $MOUNT --output $SUITE/recD --max-files 5 --max-size-time 5 --video-stream-id $SID --video-format h264 --no-audio
+exec "$VENCCAP" --port "$PORT" --mount "$MOUNT" --output "$RECORD_DIR/recD" --max-files 5 --max-size-time 5 --video-stream-id "$SID" --video-format h264 --no-audio
 EOF
 chmod +x "$LOOP"
 nohup "$LOOP" > "$LOGDIR/loop_${PORT}.log" 2>&1 &
@@ -158,22 +165,21 @@ fi
 
 # ---------- [6/7] AI ----------
 echo "===== [6/7] start AI (canvas=$CID stream=$SID mode=$MODE) ====="
-cd "$PKGDIR" || exit 1
-chmod +x run.sh prepare_video.sh preflight.sh 2>/dev/null
-chmod +x bin/* tools/* 2>/dev/null
+chmod +x "$PKGDIR/run.sh" "$PKGDIR/prepare_video.sh" "$PKGDIR/preflight.sh" 2>/dev/null
+chmod +x "$PKGDIR"/bin/* "$PKGDIR"/tools/* 2>/dev/null
 
 if [ "$MODE" = "native" ]; then
-  nohup env OUTPUT_DIR="$SUITE/ai_out" CANVAS_ID="$CID" STREAM_ID="$SID" DISPLAY=1 \
-    ./run.sh native -m 0 -d 1 -r -c "$CID" -s "$SID" \
-      --model_path ./model/model.bin \
-      --lua_file ./config/postprocess.lua \
-      -n "$NET" --label_path ./config/labels_coco80.txt \
+  nohup env OUTPUT_DIR="$AI_OUT" CANVAS_ID="$CID" STREAM_ID="$SID" DISPLAY=1 \
+    "$PKGDIR/run.sh" native -m 0 -d 1 -r -c "$CID" -s "$SID" \
+      --model_path "$PKGDIR/model/model.bin" \
+      --lua_file "$PKGDIR/config/postprocess.lua" \
+      -n "$NET" --label_path "$PKGDIR/config/labels_coco80.txt" \
       --fsync_off \
     > "$LOGDIR/ai_${PKG}.log" 2>&1 &
 else
-  nohup env OUTPUT_DIR="$SUITE/ai_out" CANVAS_ID="$CID" STREAM_ID="$SID" \
+  nohup env OUTPUT_DIR="$AI_OUT" CANVAS_ID="$CID" STREAM_ID="$SID" \
     DISPLAY=1 OSD_SYNC="$OSD_SYNC" \
-    ./run.sh live > "$LOGDIR/ai_${PKG}.log" 2>&1 &
+    "$PKGDIR/run.sh" live > "$LOGDIR/ai_${PKG}.log" 2>&1 &
 fi
 sleep 8
 
@@ -189,18 +195,18 @@ grep -q "first IDR" "$LOGDIR/loop_${PORT}.log" 2>/dev/null ; chk "loop got first
 ps | grep -E "/bin/yolo|/bin/face|/bin/test_eazyai" | grep -v grep >/dev/null 2>&1 ; chk "AI process alive" $?
 grep -q "eazyai_init.*failed\|ea_env_open failed" "$LOGDIR/ai_${PKG}.log" 2>/dev/null && RC=1 || RC=0 ; chk "no AI init failure" $RC
 grep -q "osd_stream_refresh.*failed" "$LOGDIR/ai_${PKG}.log" 2>/dev/null && RC=1 || RC=0 ; chk "no OSD refresh error" $RC
-ls -l "$SUITE"/recD_*.mp4 2>/dev/null | awk '$5>100000{c++}END{exit !c}' ; chk "recording has data (>100KB)" $?
+ls -l "$RECORD_DIR"/recD_*.mp4 2>/dev/null | awk '$5>100000{c++}END{exit !c}' ; chk "recording has data (>100KB)" $?
 grep -q ":$PORTHEX" /proc/net/tcp 2>/dev/null ; chk "RTSP port $PORT listening" $?
 
 echo ""
 echo "--- overlay ---"; grep IAV_PART_OVERLAY /proc/ambarella/cma 2>/dev/null
 echo "--- processes ---"; ps | grep -E "/bin/yolo|/bin/face|/bin/test_eazyai|test-venccap|test_aaa" | grep -v grep
 echo "--- AI log tail ---"; tail -6 "$LOGDIR/ai_${PKG}.log" 2>/dev/null
-echo "--- recordings ---"; ls -lt "$SUITE"/recD_*.mp4 2>/dev/null | head -3
+echo "--- recordings ---"; ls -lt "$RECORD_DIR"/recD_*.mp4 2>/dev/null | head -3
 echo ""
 echo "RESULT: $PASS passed, $FAIL failed"
 echo "VLC   : rtsp://<BOARD_IP>:$PORT$MOUNT"
-echo "Stop  : sh $SUITE/stop_rtsp_record_ai.sh"
+echo "Stop  : STATE_ROOT=$STATE_ROOT sh $SCRIPT_DIR/stop_rtsp_record_ai.sh"
 
 if [ "$FAIL" -ne 0 ]; then
   echo ""

@@ -1,0 +1,274 @@
+{
+  "version": 1,
+  "scope": "CV72 ARCH8 / CV75 ARCH9 only",
+  "profiles": [
+    {
+      "id": "yolo26s_det_416",
+      "target": "cv75",
+      "arch": 9,
+      "task": "det",
+      "model_file": "models/yolo26s_det_416.bin",
+      "model_sha256": "5a0a7154862fb7691345f26cda1b3dcd904cb0eabc8bb1f10a9951855817d4a8",
+      "source": "deploy/deploy_cv75/dist/cv75_1080p_model_suite_20261102/single_sensor/yolo26s_det_416/model/model.bin",
+      "source_manifest": "deploy/deploy_cv75/dist/cv75_1080p_model_suite_20261102/single_sensor/yolo26s_det_416/manifest.json",
+      "input": "images",
+      "size": 416,
+      "outputs": {
+        "/model.23/Concat_3_output_0": [
+          1,
+          1,
+          3549,
+          84
+        ]
+      },
+      "input_color": "RGB planar",
+      "decoded_nv12_color": "SDR NV12 BT709 limited, MPEG2 chroma siting, progressive, square pixels",
+      "color_conversion": "CPU GstVideoConverter BT709 limited NV12 to full-range RGB; resize to letterbox content",
+      "float_normalization": "RGB/255",
+      "resize": "center letterbox; RGB pad 114",
+      "u8_normalization": "mean/std already compiled into model",
+      "output_float": "native FP16/FP32 validated; pitch-aware conversion to compact FP32",
+      "coordinates": "visible output NV12 pixels; inverse model letterbox",
+      "output_row_layout": "SDK YOLO26 raw boxes/prototype",
+      "tracking": false,
+      "board_validated_in_this_pipeline": false
+    },
+    {
+      "id": "yolo26n_det_416",
+      "target": "cv75",
+      "arch": 9,
+      "task": "det",
+      "model_file": "models/yolo26n_det_416.bin",
+      "model_sha256": "aa101a76e5a38a55634b3d719bf9ed4b0c618dd23daf1b8987f3e2d192042bc0",
+      "source": "deploy/deploy_cv75/dist/cv75_1080p_model_suite_20261102/single_sensor/yolo26n_det_track_416/model/model.bin",
+      "source_manifest": "deploy/deploy_cv75/dist/cv75_1080p_model_suite_20261102/single_sensor/yolo26n_det_track_416/manifest.json",
+      "input": "images",
+      "size": 416,
+      "outputs": {
+        "/model.23/Concat_3_output_0": [
+          1,
+          1,
+          3549,
+          84
+        ]
+      },
+      "input_color": "RGB planar",
+      "decoded_nv12_color": "SDR NV12 BT709 limited, MPEG2 chroma siting, progressive, square pixels",
+      "color_conversion": "CPU GstVideoConverter BT709 limited NV12 to full-range RGB; resize to letterbox content",
+      "float_normalization": "RGB/255",
+      "resize": "center letterbox; RGB pad 114",
+      "u8_normalization": "mean/std already compiled into model",
+      "output_float": "native FP16/FP32 validated; pitch-aware conversion to compact FP32",
+      "coordinates": "visible output NV12 pixels; inverse model letterbox",
+      "output_row_layout": "SDK YOLO26 raw boxes/prototype",
+      "tracking": false,
+      "board_validated_in_this_pipeline": false
+    },
+    {
+      "id": "yolo26s_seg_416",
+      "target": "cv75",
+      "arch": 9,
+      "task": "seg",
+      "model_file": "models/yolo26s_seg_416.bin",
+      "model_sha256": "bf915db013cb2551f223985690d77e3950be3d33cb067caaaffe91c5146e71fd",
+      "source": "deploy/deploy_cv75/dist/cv75_1080p_model_suite_20261102/single_sensor/yolo26s_seg_416/model/model.bin",
+      "source_manifest": "deploy/deploy_cv75/dist/cv75_1080p_model_suite_20261102/single_sensor/yolo26s_seg_416/manifest.json",
+      "input": "images",
+      "size": 416,
+      "outputs": {
+        "/model.23/Concat_4_output_0": [
+          1,
+          1,
+          3549,
+          116
+        ],
+        "output1": [
+          1,
+          104,
+          104,
+          32
+        ]
+      },
+      "input_color": "RGB planar",
+      "decoded_nv12_color": "SDR NV12 BT709 limited, MPEG2 chroma siting, progressive, square pixels",
+      "color_conversion": "CPU GstVideoConverter BT709 limited NV12 to full-range RGB; resize to letterbox content",
+      "float_normalization": "RGB/255",
+      "resize": "center letterbox; RGB pad 114",
+      "u8_normalization": "mean/std already compiled into model",
+      "output_float": "native FP16/FP32 validated; pitch-aware conversion to compact FP32",
+      "coordinates": "visible output NV12 pixels; inverse model letterbox",
+      "output_row_layout": "SDK YOLO26 raw boxes/prototype",
+      "tracking": false,
+      "board_validated_in_this_pipeline": false
+    },
+    {
+      "id": "yolo26s_pose_416",
+      "target": "cv75",
+      "arch": 9,
+      "task": "pose",
+      "model_file": "models/yolo26s_pose_416.bin",
+      "model_sha256": "c36fdcf903154dbdd8fc322f76b7bc7e4c05f5db4f2f0ce15e2cd8aedf7e6c83",
+      "source": "deploy/deploy_cv75/dist/cv75_1080p_model_suite_20261102/single_sensor/yolo26s_pose_416/model/model.bin",
+      "source_manifest": "deploy/deploy_cv75/dist/cv75_1080p_model_suite_20261102/single_sensor/yolo26s_pose_416/manifest.json",
+      "input": "images",
+      "size": 416,
+      "outputs": {
+        "output0": [
+          1,
+          1,
+          300,
+          57
+        ]
+      },
+      "input_color": "RGB planar",
+      "decoded_nv12_color": "SDR NV12 BT709 limited, MPEG2 chroma siting, progressive, square pixels",
+      "color_conversion": "CPU GstVideoConverter BT709 limited NV12 to full-range RGB; resize to letterbox content",
+      "float_normalization": "RGB/255",
+      "resize": "center letterbox; RGB pad 114",
+      "u8_normalization": "mean/std already compiled into model",
+      "output_float": "native FP16/FP32 validated; pitch-aware conversion to compact FP32",
+      "coordinates": "visible output NV12 pixels; inverse model letterbox",
+      "output_row_layout": "xyxy,score,class,17x(x,y,conf)",
+      "tracking": false,
+      "board_validated_in_this_pipeline": false
+    },
+    {
+      "id": "yolo26n_pose_416",
+      "target": "cv75",
+      "arch": 9,
+      "task": "pose",
+      "model_file": "models/yolo26n_pose_416.bin",
+      "model_sha256": "ba8cd14348d17109b364db3956e05abcfa3c28733b30fc8185f51c9ef89c14af",
+      "source": "deploy/deploy_cv75/dist/cv75_1080p_model_suite_20261102/single_sensor/yolo26n_pose_416/model/model.bin",
+      "source_manifest": "deploy/deploy_cv75/dist/cv75_1080p_model_suite_20261102/single_sensor/yolo26n_pose_416/manifest.json",
+      "input": "images",
+      "size": 416,
+      "outputs": {
+        "output0": [
+          1,
+          1,
+          300,
+          57
+        ]
+      },
+      "input_color": "RGB planar",
+      "decoded_nv12_color": "SDR NV12 BT709 limited, MPEG2 chroma siting, progressive, square pixels",
+      "color_conversion": "CPU GstVideoConverter BT709 limited NV12 to full-range RGB; resize to letterbox content",
+      "float_normalization": "RGB/255",
+      "resize": "center letterbox; RGB pad 114",
+      "u8_normalization": "mean/std already compiled into model",
+      "output_float": "native FP16/FP32 validated; pitch-aware conversion to compact FP32",
+      "coordinates": "visible output NV12 pixels; inverse model letterbox",
+      "output_row_layout": "xyxy,score,class,17x(x,y,conf)",
+      "tracking": false,
+      "board_validated_in_this_pipeline": false
+    },
+    {
+      "id": "yolo26s_face_mosaic_416",
+      "target": "cv75",
+      "arch": 9,
+      "task": "face",
+      "model_file": "models/yolo26s_face_mosaic_416.bin",
+      "model_sha256": "dcb39deb778b330be93bd23129c3ce6dbd0da02288af298409d6cef6ae5bfd29",
+      "source": "deploy/deploy_cv75/dist/cv75_1080p_model_suite_20261102/single_sensor/yolo26s_face_mosaic_416/model/model.bin",
+      "source_manifest": "deploy/deploy_cv75/dist/cv75_1080p_model_suite_20261102/single_sensor/yolo26s_face_mosaic_416/manifest.json",
+      "input": "images",
+      "size": 416,
+      "outputs": {
+        "faces": [
+          1,
+          1,
+          3549,
+          5
+        ]
+      },
+      "input_color": "RGB planar",
+      "decoded_nv12_color": "SDR NV12 BT709 limited, MPEG2 chroma siting, progressive, square pixels",
+      "color_conversion": "CPU GstVideoConverter BT709 limited NV12 to full-range RGB; resize to letterbox content",
+      "float_normalization": "RGB/255",
+      "resize": "center letterbox; RGB pad 114",
+      "u8_normalization": "mean/std already compiled into model",
+      "output_float": "native FP16/FP32 validated; pitch-aware conversion to compact FP32",
+      "coordinates": "visible output NV12 pixels; inverse model letterbox",
+      "output_row_layout": "cx,cy,w,h,score; before NMS",
+      "tracking": false,
+      "board_validated_in_this_pipeline": false
+    },
+    {
+      "id": "yolov8n_face_mosaic_416",
+      "target": "cv75",
+      "arch": 9,
+      "task": "face",
+      "model_file": "models/yolov8n_face_mosaic_416.bin",
+      "model_sha256": "986697a262091e9ac6c9549254d645be7b3782319a81647e57c7ee7a411be40e",
+      "source": "deploy/deploy_cv75/dist/cv75_1080p_model_suite_20261102/single_sensor/yolov8n_face_mosaic_416/model/model.bin",
+      "source_manifest": "deploy/deploy_cv75/dist/cv75_1080p_model_suite_20261102/single_sensor/yolov8n_face_mosaic_416/manifest.json",
+      "input": "images",
+      "size": 416,
+      "outputs": {
+        "faces": [
+          1,
+          1,
+          3549,
+          5
+        ]
+      },
+      "input_color": "RGB planar",
+      "decoded_nv12_color": "SDR NV12 BT709 limited, MPEG2 chroma siting, progressive, square pixels",
+      "color_conversion": "CPU GstVideoConverter BT709 limited NV12 to full-range RGB; resize to letterbox content",
+      "float_normalization": "RGB/255",
+      "resize": "center letterbox; RGB pad 114",
+      "u8_normalization": "mean/std already compiled into model",
+      "output_float": "native FP16/FP32 validated; pitch-aware conversion to compact FP32",
+      "coordinates": "visible output NV12 pixels; inverse model letterbox",
+      "output_row_layout": "cx,cy,w,h,score; before NMS",
+      "tracking": false,
+      "board_validated_in_this_pipeline": false
+    },
+    {
+      "id": "depth_anything_vits14_224",
+      "target": "cv75",
+      "arch": 9,
+      "task": "depth",
+      "model_file": "models/depth_anything_vits14_224.bin",
+      "model_sha256": "27153e592ec9cd048de4822f1e18df986b656298d1d45ec21027c265d1613e62",
+      "source": "deploy/deploy_cv75/dist/cv75_1080p_model_suite_20261102/single_sensor/depth_anything_vits14_224/model/model.bin",
+      "source_manifest": "deploy/deploy_cv75/dist/cv75_1080p_model_suite_20261102/single_sensor/depth_anything_vits14_224/manifest.json",
+      "input": "image",
+      "size": 224,
+      "outputs": {
+        "depth": [
+          1,
+          1,
+          224,
+          224
+        ]
+      },
+      "input_color": "RGB planar",
+      "decoded_nv12_color": "SDR NV12 BT709 limited, MPEG2 chroma siting, progressive, square pixels",
+      "color_conversion": "CPU GstVideoConverter BT709 limited NV12 to full-range RGB; resize to letterbox content",
+      "float_normalization": "imagenet",
+      "resize": "stretch to network",
+      "u8_normalization": "mean/std already compiled into model",
+      "output_float": "native FP16/FP32 validated; pitch-aware conversion to compact FP32",
+      "coordinates": "visible output NV12 pixels; inverse model letterbox",
+      "output_row_layout": "relative depth NCHW",
+      "tracking": false,
+      "board_validated_in_this_pipeline": false
+    }
+  ],
+  "pending_adapters": [
+    {
+      "id": "yolo_world",
+      "reason": "Requires text_feature input and task-specific postprocess; not a single-input YOLO26 contract"
+    },
+    {
+      "id": "vehicle_speed",
+      "reason": "Existing calibrated speed package remains separate; needs MOT association, measured homography and source PTS adapter"
+    },
+    {
+      "id": "field_projection",
+      "reason": "Requires field calibration/keypoints and tracking; no completed board model contract yet"
+    }
+  ]
+}

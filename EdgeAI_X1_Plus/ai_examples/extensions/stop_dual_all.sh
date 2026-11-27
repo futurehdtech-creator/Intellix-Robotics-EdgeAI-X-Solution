@@ -1,7 +1,8 @@
 #!/bin/sh
 # Stop dual-lane AI + RTSP/recording, list recordings.
-SUITE=${SUITE:-/sdcard/mmcblk0p7/suite_test}
-REC=$SUITE/recDual
+BOARD_ROOT=${BOARD_ROOT:-${ROOT:-/sdcard/mmcblk0p7}}
+STATE_ROOT=${STATE_ROOT:-$BOARD_ROOT/intellix-edgeai-data}
+REC=$STATE_ROOT/recordings/dual
 
 echo "===== stopping ====="
 pkill -INT -f test-venccap-rtsp-loop-record 2>/dev/null
@@ -16,6 +17,7 @@ echo "--- recordings ---"
 ls -lt "$REC"/*.mp4 2>/dev/null | head -6
 
 echo ""
-echo "提示: 双路录制需串行保存, 可先 cp 到 saved/"
-echo "  TS=\$(date +%Y%m%d_%H%M%S); mkdir -p $SUITE/saved/dual_\$TS;"
-echo "  cp $REC/*.mp4 $SUITE/saved/dual_\$TS/"
+echo "提示：如需长期保留双路录像，请先复制到 saved/ 目录。"
+echo "  TS=\$(date +%Y%m%d_%H%M%S)"
+echo "  mkdir -p \"$STATE_ROOT/saved/dual_\$TS\""
+echo "  cp \"$REC\"/*.mp4 \"$STATE_ROOT/saved/dual_\$TS/\""

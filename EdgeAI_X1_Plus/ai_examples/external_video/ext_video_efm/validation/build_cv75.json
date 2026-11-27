@@ -1,0 +1,14 @@
+{
+  "target": "cv75",
+  "application_sha256": "b799519e85fc9ad763b97099c357e52ced12b171e3bc1fea839a7c444785ba8d",
+  "source_hashes": {
+    "source/color_resize.hpp": "520aa4855fdbfaaafdc2a6ae57a09f5317decdb55edcf9316ae85e2df54e3f6f",
+    "source/common.hpp": "735dbe8813b300a535138be1cff15373ada735d5bd244538b49da939fabfe5f7",
+    "source/efm_sink.hpp": "108f05fa24f4b31ff18445cb5ec193dce89e18b004426ed13494fc589184fb30",
+    "source/gst_reader.hpp": "d39968caadef1bdd13adfc0a3344eb3f0e7f618583a3ac11b69002ea46f0551f",
+    "source/main.cpp": "e4dccb61f5adbd54cd93719d4ebba33a3b12793df1fd02cf9e3f3156003ee3c5",
+    "source/model.hpp": "39c66924f9068dfda62dbabc239b2c8648f43c1f50234708b864fc9aa28c5f2b"
+  },
+  "compiler_flags": "-std=c++17 -O2 -march=armv8-a -Wall -Wextra -Werror",
+  "board_tested": false
+}

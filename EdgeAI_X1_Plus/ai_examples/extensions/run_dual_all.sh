@@ -5,26 +5,29 @@
 #
 # Usage:
 #   sh run_dual_all.sh [PKG] [PORT_CAM0] [PORT_CAM1]
-# Defaults: PKG=dual_yolo26s_det  ports 8558 / 8559
+# Defaults: PKG=yolo26s_det_det  ports 8558 / 8559
 #
 # Env overrides:
-#   ROOT=/sdcard/mmcblk0p7  SUITE=$ROOT/suite_test
-#   MS=<multilane venccap>  default $SUITE/board_support/bin/test-venccap-rtsp-loop-record-multilane
-#   DUAL_LUA=<lua>          default $SUITE/extensions/dual_1080p_v4.lua
+#   AI_EXAMPLES_ROOT=<dir>  automatically derived from this script
+#   BOARD_ROOT=<dir>        board runtime root (default /sdcard/mmcblk0p7)
+#   STATE_ROOT=<dir>        logs/recordings (default $BOARD_ROOT/intellix-edgeai-data)
 # ============================================================
 set -u
 
-PKG=${1:-dual_yolo26s_det}
+PKG=${1:-yolo26s_det_det}
 P0=${2:-8558}
 P1=${3:-8559}
 
-ROOT=${ROOT:-/sdcard/mmcblk0p7}
-SUITE=${SUITE:-$ROOT/suite_test}
-MS=${MS:-$SUITE/board_support/bin/test-venccap-rtsp-loop-record-multilane}
-DUAL_LUA=${DUAL_LUA:-$SUITE/extensions/dual_1080p_v4.lua}
-PKGDIR=$SUITE/dual/$PKG
-REC=$SUITE/recDual
-LOGDIR=$SUITE/logs/dual_${PKG}
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+AI_EXAMPLES_ROOT=${AI_EXAMPLES_ROOT:-${SUITE:-$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)}}
+BOARD_ROOT=${BOARD_ROOT:-${ROOT:-/sdcard/mmcblk0p7}}
+STATE_ROOT=${STATE_ROOT:-$BOARD_ROOT/intellix-edgeai-data}
+BOARD_SUPPORT_ROOT=${BOARD_SUPPORT_ROOT:-$SCRIPT_DIR/board_support}
+MS=${MS:-$BOARD_SUPPORT_ROOT/bin/test-venccap-rtsp-loop-record-multilane}
+DUAL_LUA=${DUAL_LUA:-$SCRIPT_DIR/dual_1080p_v4.lua}
+PKGDIR=$AI_EXAMPLES_ROOT/dual_sensors/$PKG
+REC=$STATE_ROOT/recordings/dual
+LOGDIR=$STATE_ROOT/logs/dual_${PKG}
 H0=$(printf '%04X' "$P0")
 H1=$(printf '%04X' "$P1")
 
@@ -39,7 +42,7 @@ echo "============================================================"
 # ---------- [0/8] preflight ----------
 echo "===== [0/8] preflight ====="
 PF=0
-command -v init.sh >/dev/null 2>&1        || { echo "  [MISS] $ROOT/init.sh"; PF=1; }
+command -v init.sh >/dev/null 2>&1        || { echo "  [MISS] command init.sh"; PF=1; }
 [ -x "$MS" ]                  || { echo "  [MISS] $MS"; PF=1; }
 [ -r "$DUAL_LUA" ]            || { echo "  [MISS] $DUAL_LUA"; PF=1; }
 [ -d "$PKGDIR" ]              || { echo "  [MISS] $PKGDIR"; PF=1; }
@@ -60,7 +63,7 @@ sleep 2
 
 # ---------- [2/8] init ----------
 echo "===== [2/8] init + sensors ====="
-cd "$ROOT" || exit 1
+cd "$BOARD_ROOT" || exit 1
 init.sh --na
 test_aaa_service -a &
 sleep 1
@@ -96,12 +99,12 @@ grep -h "first IDR" "$LOGDIR"/loop_cam0.log "$LOGDIR"/loop_cam1.log 2>/dev/null
 
 # ---------- [6/8] dual AI ----------
 echo "===== [6/8] start dual AI ====="
-cd "$PKGDIR" || exit 1
-chmod +x run_dual.sh lane0/run.sh lane1/run.sh lane0/preflight.sh lane1/preflight.sh 2>/dev/null
-chmod +x lane0/bin/* lane1/bin/* 2>/dev/null
+chmod +x "$PKGDIR/run_dual.sh" "$PKGDIR/lane0/run.sh" "$PKGDIR/lane1/run.sh" \
+  "$PKGDIR/lane0/preflight.sh" "$PKGDIR/lane1/preflight.sh" 2>/dev/null
+chmod +x "$PKGDIR"/lane0/bin/* "$PKGDIR"/lane1/bin/* 2>/dev/null
 
 LOG_DIR="$LOGDIR" CANVAS0=0 STREAM0=0 CANVAS1=1 STREAM1=1 \
-  nohup ./run_dual.sh live > "$LOGDIR/run_dual.log" 2>&1 &
+  nohup "$PKGDIR/run_dual.sh" live > "$LOGDIR/run_dual.log" 2>&1 &
 sleep 15
 
 # ---------- [7/8] self-check ----------
@@ -131,4 +134,4 @@ echo ""
 echo "RESULT: $PASS passed, $FAIL failed"
 echo "VLC cam0: rtsp://<BOARD_IP>:$P0/cam0"
 echo "VLC cam1: rtsp://<BOARD_IP>:$P1/cam1"
-echo "Stop   : sh $SUITE/stop_dual_all.sh"
+echo "Stop   : STATE_ROOT=$STATE_ROOT sh $SCRIPT_DIR/stop_dual_all.sh"

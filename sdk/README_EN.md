@@ -1,46 +1,78 @@
 # EdgeAI X1 Plus Application Development SDK
 
-This directory provides the cross-compilation toolchain, AI application examples, and video application examples required for EdgeAI X1 Plus application development. Applications can be compiled on an x86_64 Linux system and copied to the EdgeAI X1 Plus board for execution.
+This directory provides application-development components for the EdgeAI X1 Plus development board. They are primarily intended for AI inference, video processing, RTSP streaming, recording, and other user-application development.
 
-The EdgeAI X1 Plus application cross-compilation toolchain package includes:
+Applications can be cross-compiled on an x86_64 Linux system and the resulting AArch64 programs copied to the EdgeAI X1 Plus development board for execution.
 
-- AArch64 cross compiler
-- EazyAI libraries
-- amba_gst_helper libraries
+## 1. Cross-Compilation Toolchain
 
-See Chapter 4 of the *EdgeAI X1 Plus Quick Start Manual* for installation and usage instructions.
+Because the cross-compilation toolchain is large, it is not stored directly in the regular Git repository.
 
-## amba_gst_helper.zip
+Download the cross-compilation toolchain required for EdgeAI X1 Plus application development from this project's GitHub Releases page:
 
-The EdgeAI X1 Plus video application development component encapsulates common GStreamer video processing workflows and includes:
+[GitHub Releases](https://github.com/futurehdtech-creator/Intellix-Robotics-EdgeAI-X-Solution/releases)
 
-- Public `amba_gst_helper` headers
-- Video processing component source code
-- RTSP network streaming examples
-- MP4 loop-recording examples
-- Video playback examples
-- Video decoding and AI inference examples
-- Multi-stream video processing examples
-- UVC MJPEG applications
+The cross-compilation toolchain mainly contains:
 
-This component is suitable for developing RTSP streaming, recording, playback, video decoding, and applications that combine video processing with AI.
+- An AArch64 cross-compiler;
+- The target-board sysroot;
+- EazyAI development libraries;
+- `amba_gst_helper` development libraries;
+- Headers and link libraries required to build applications.
 
-## eazyai.rar
+Refer to the notes for the corresponding release for the exact toolchain version and usage instructions.
 
-The EdgeAI X1 Plus AI application development component includes:
+## 2. amba_gst_helper
 
-- EazyAI application source code
-- AI model input and preprocessing code
-- AI inference examples
-- Post-processing code for detection, segmentation, and tracking
-- EazyAI unit test programs
-- Lua model configuration examples
-- EazyAI client and server examples
+File:
 
-This component is suitable for object detection, object tracking, image segmentation, human pose estimation, depth estimation, and related AI applications.
+```text
+amba_gst_helper.tar.gz
+```
 
-## Usage Scope
+`amba_gst_helper` is a video-application development component for EdgeAI X1 Plus. It mainly contains:
 
-This directory provides the EdgeAI X1 Plus application development SDK, primarily for AI inference, video processing, RTSP streaming, recording, and user application development.
+- `amba_gst_helper` headers and source code;
+- GStreamer video-processing examples;
+- RTSP network-streaming examples;
+- MP4 loop-recording examples;
+- Video-file playback examples;
+- Video-decoding and AI-inference examples;
+- Multi-channel video-processing examples;
+- UVC MJPEG application examples.
 
-The SDK does not include a complete system image build environment, Linux kernel compilation, device tree modification, or Sensor kernel driver development. Refer to the application development chapters in the *EdgeAI X1 Plus Quick Start Manual* for build and usage instructions.
+This component is suitable for developing applications that combine RTSP streaming, recording, video playback, video decoding, and video with AI.
+
+## 3. EazyAI
+
+File:
+
+```text
+eazyai.rar
+```
+
+EazyAI is an AI-application development component for EdgeAI X1 Plus. It mainly contains:
+
+- EazyAI application example source code;
+- AI model input and preprocessing code;
+- AI inference API examples;
+- Object-detection and object-tracking examples;
+- Instance-segmentation and human-pose-estimation examples;
+- AI model post-processing code;
+- Lua model-configuration examples;
+- EazyAI client and server examples.
+
+This component is suitable for developing AI applications such as object detection, object tracking, instance segmentation, human pose estimation, and relative depth estimation.
+
+## 4. Scope
+
+This directory provides EdgeAI X1 Plus user-space application-development components, primarily for:
+
+- AI inference;
+- Video processing;
+- RTSP streaming;
+- Video recording;
+- Video playback and decoding;
+- User-application development.
+
+This directory does not include a complete system-image build environment, Linux kernel compilation, device-tree modification, or sensor kernel-driver development.

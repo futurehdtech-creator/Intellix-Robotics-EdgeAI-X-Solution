@@ -1,0 +1,4187 @@
+/*
+ * test_camera_service.c - Enhanced Camera Service Application
+ *
+ * This application provides comprehensive camera management features:
+ * - Camera parameter configuration (format, resolution, bitrate, stream_id)
+ * - Multiple stream recording management
+ * - Multiple live RTSP streaming management
+ * - Snapshot capture with photo management (list, download, preview)
+ * - VOD RTSP streaming for recorded videos
+ *
+ * History:
+ *   2025/01/XX - Enhanced version with multi-stream support and VOD
+ *
+ * Copyright (C) 2025 Ambarella International LP
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <errno.h>
+#include <dirent.h>
+#include <time.h>
+#include <glib.h>
+#include <glib/gstdio.h>
+#include <gst/gst.h>
+#include <gst/rtsp-server/rtsp-server.h>
+#include <libsoup/soup.h>
+#include <sys/statvfs.h>
+
+#include <iav_ioctl.h>
+#include "img_flow_api.h"
+
+#include "amba_gst_helper_if.h"
+#include "camera_config.h"
+
+#define MAX_RECORD_STREAMS 32
+#define MAX_LIVE_STREAMS 16
+#define MAX_SNAPSHOT_ID_LEN 64
+#define DEFAULT_SNAPSHOT_DIR "/sdcard/mmcblk0p7/DCIM/PHOTO/"
+#define DEFAULT_RECORD_DIR "/sdcard/mmcblk0p7/DCIM/VIDEO/"
+#define DEFAULT_INTERPIPE_VIDEO_NAME "video_pipe"
+#define DEFAULT_INTERPIPE_AUDIO_NAME "audio_pipe"
+
+/* Runtime-configurable directories (can be overridden by config file) */
+static gchar *snapshot_dir = NULL;
+static gchar *record_dir = NULL;
+
+#define SNAPSHOT_DIR (snapshot_dir ? snapshot_dir : DEFAULT_SNAPSHOT_DIR)
+#define RECORD_DIR (record_dir ? record_dir : DEFAULT_RECORD_DIR)
+
+static guint rtsp_port = 8554;
+static guint vod_rtsp_port = 8555;  // Different port for VOD RTSP server
+static guint http_port = 8080;
+static const char* isp_service_host = "127.0.0.1";
+static guint isp_service_port = 10000;
+static const char* system_manager_host = "127.0.0.1";
+static guint system_manager_port = 10001;
+
+/* video parameters exposed via HTTP */
+static gchar *video_format = NULL; /* h264, h265, mjpeg */
+static gint video_width = 1920;
+static gint video_height = 1080;
+static gint video_bitrate = 800000; /* bits per second */
+static gint video_stream_id = 0;
+static gint video_fps = 30; /* frames per second */
+static gint video_gop = 30; /* GOP size (Group of Pictures) */
+static gchar *video_profile = NULL; /* H264/H265 profile (baseline, main, high) */
+static gchar *video_level = NULL; /* H264/H265 level (3.0, 3.1, 4.0, etc.) */
+static gint video_quality = 80; /* MJPEG quality (0-100) */
+static const char *interpipe_video_name = DEFAULT_INTERPIPE_VIDEO_NAME;
+static const char *interpipe_audio_name = DEFAULT_INTERPIPE_AUDIO_NAME;
+
+/* audio parameters */
+static gboolean audio_enabled = FALSE;
+static gchar *audio_format = NULL; /* opus, aac */
+static const char *audio_source_element = "alsasrc";
+static const char *audio_encoder = "opusenc";
+
+/* gst objects for venccap-based pipeline */
+static GstElement *video_source_pipeline = NULL;
+static GstElement *video_source_element = NULL; /* amba_venccap2 element for dynamic property updates */
+static GstElement *audio_source_pipeline = NULL;
+static GstRTSPServer *rtsp_server = NULL;
+static GHashTable *live_stream_factories = NULL; /* mount -> factory mapping */
+
+
+//video_pipeline0 stream0的管道
+static GstElement *video0_source_pipeline = NULL;
+static GstElement *video0_source_element = NULL; 
+static char*video0_format = NULL;
+
+static GMainLoop *main_loop;
+
+/* Multiple recording streams */
+typedef struct {
+    gchar *id;              /* unique ID for this recording */
+    GstElement *pipeline;
+    gchar *file_path;
+    gint stream_id;
+    gchar *format;
+    int MaxFile; /* maximum number of files */
+    unsigned long long MaxSizeTime; /* maximum size in time (minutes)*/
+    time_t start_time;
+    time_t end_time;
+} record_stream_t;
+
+/* RTMP streaming streams */
+typedef struct {
+    gchar *id;              /* unique ID for this stream */
+    GstElement *pipeline;
+    gchar *rtmp_url;        /* RTMP push URL */
+    gint video_stream_id;   /* video stream ID */
+    gboolean audio_enabled; /* whether audio is enabled */
+    gchar *video_format;    /* video format */
+    gchar *audio_format;    /* audio format */
+    time_t start_time;
+} rtmp_stream_t;
+
+static GHashTable *record_streams = NULL; /* id -> record_stream_t */
+static pthread_mutex_t record_lock = PTHREAD_MUTEX_INITIALIZER;
+static gint record_counter = 0;
+
+static GHashTable *rtmp_streams = NULL; /* id -> rtmp_stream_t */
+static pthread_mutex_t rtmp_lock = PTHREAD_MUTEX_INITIALIZER;
+static gint rtmp_counter = 0;
+
+/* VOD RTSP server context */
+static void *vod_rtsp_ctx = NULL;
+
+/* basic IAV info definition */
+struct rect_window {
+	int x;                           // x offset
+	int y;                           // y offset
+	int width;
+	int height;
+};
+
+// current only interested in the following members. add more if needed.
+struct enc_extra_cfg_t {
+	struct iav_bitrate h26x_rc;
+	struct iav_h26x_drop_frame h26x_drop_frame;
+	struct iav_h26x_pskip h26x_pskip;
+
+	u32 mjpeg_quality;
+	int tmp_abs_br_flag;
+	u32 stream_dummy_latency;
+
+	u16 sar_width;
+	u16 sar_height;
+
+	u8 slice_num;
+	u8 slices_per_info;
+	u16 reserved;
+};
+
+struct stream_info {
+	struct rect_window win;           // the window
+	struct iav_h26x_cfg h26x_cfg;
+	struct enc_extra_cfg_t extra;
+	struct iav_mjpeg_cfg mjpeg_cfg;
+
+	enum iav_stream_type type;        // encode type
+	enum iav_stream_state state;      // encode state
+	int  canvas;                      // source canvas
+	int  abs_fps;                     // abs fps
+
+	int hflip;
+	int vflip;
+	int rotate_cw;
+};
+
+
+#ifndef AM_IOCTL
+#define AM_IOCTL(_filp, _cmd, _arg)	\
+		do { 						\
+			if (ioctl(_filp, _cmd, _arg) < 0) {	\
+				perror(#_cmd);		\
+				return -1;			\
+			}						\
+		} while (0)
+#endif
+
+/* Maximum number of encode streams */
+#define MAX_ENCODE_STREAM_NUM	(IAV_STREAM_MAX_NUM_ALL)
+int fd_iav = -1;
+static u8  enable_hp_fps = 0;
+struct stream_info g_stStreamInfo[MAX_ENCODE_STREAM_NUM] = {0};
+int g_encoding_stream_num = 0;
+int g_encoding_stream_index[MAX_ENCODE_STREAM_NUM] = {0};
+// the bitstream buffer
+u8 *bsb_mem;
+u32 bsb_size;
+
+
+static int map_bsb(void)
+{
+	struct iav_querymem query_mem = {0};
+	struct iav_mem_part_info *part_info = NULL;
+
+	query_mem.mid = IAV_MEM_PARTITION;
+	part_info = &query_mem.arg.partition;
+	part_info->pid = IAV_PART_BSB;
+	if (ioctl(fd_iav, IAV_IOC_QUERY_MEMBLOCK, &query_mem) < 0) {
+		perror("IAV_IOC_QUERY_MEMBLOCK");
+		return -1;
+	}
+
+	if (part_info->mem.length == 0) {
+		fprintf(stderr, "IAV_PART_BSB is not allocated.\n");
+		return -1;
+	}
+
+	bsb_size = part_info->mem.length;
+	bsb_mem = mmap(NULL, bsb_size * 2, PROT_READ, MAP_SHARED, fd_iav,
+		part_info->mem.addr);
+	if (bsb_mem == MAP_FAILED) {
+		perror("mmap (%d) failed: %s\n");
+		return -1;
+	}
+
+	printf("bsb_mem = %p, size = 0x%x\n", bsb_mem, bsb_size);
+
+	return 0;
+}
+
+int query_enc_cfg(int stream_id, u32 type, struct iav_h26x_cfg *h_cfg, struct enc_extra_cfg_t *cfg_ex,
+	struct iav_mjpeg_cfg *m_cfg)
+{
+	struct iav_h26x_cfg h26x_cfg = {};
+	struct enc_extra_cfg_t enc_cfg_ex = {};
+	struct iav_stream_cfg stream_cfg = {};
+	struct iav_mjpeg_cfg mjpeg_cfg = {};
+
+	memset(&h26x_cfg, 0, sizeof(h26x_cfg));
+	memset(&enc_cfg_ex, 0, sizeof(enc_cfg_ex));
+
+	h26x_cfg.id = stream_id;
+	memset(&stream_cfg, 0, sizeof(stream_cfg));
+	stream_cfg.id = stream_id;
+	if (type == IAV_STREAM_TYPE_H264) {
+		AM_IOCTL(fd_iav, IAV_IOC_GET_H264_CONFIG, &h26x_cfg);
+
+		stream_cfg.cid = IAV_H264_CFG_RC_STRATEGY;
+		AM_IOCTL(fd_iav, IAV_IOC_GET_STREAM_CONFIG, &stream_cfg);
+		enc_cfg_ex.tmp_abs_br_flag = stream_cfg.arg.h264_rc_strategy.abs_br_flag;
+
+		stream_cfg.cid = IAV_H264_CFG_BITRATE;
+		AM_IOCTL(fd_iav, IAV_IOC_GET_STREAM_CONFIG, &stream_cfg);
+		enc_cfg_ex.h26x_rc = stream_cfg.arg.h264_rc;
+
+		stream_cfg.cid = IAV_H264_CFG_SLICE;
+		AM_IOCTL(fd_iav, IAV_IOC_GET_STREAM_CONFIG, &stream_cfg);
+		enc_cfg_ex.slice_num = stream_cfg.arg.h264_slice.slice_num;
+		enc_cfg_ex.slices_per_info = stream_cfg.arg.h264_slice.slices_per_info;
+
+		stream_cfg.cid = IAV_H264_CFG_FORCE_PSKIP;
+		AM_IOCTL(fd_iav, IAV_IOC_GET_STREAM_CONFIG, &stream_cfg);
+		enc_cfg_ex.h26x_pskip = stream_cfg.arg.h264_pskip;
+
+		stream_cfg.cid = IAV_H264_CFG_FRAME_DROP;
+		AM_IOCTL(fd_iav, IAV_IOC_GET_STREAM_CONFIG, &stream_cfg);
+		enc_cfg_ex.h26x_drop_frame = stream_cfg.arg.h264_drop_frame;
+
+		stream_cfg.cid = IAV_H264_CFG_SAR;
+		AM_IOCTL(fd_iav, IAV_IOC_GET_STREAM_CONFIG, &stream_cfg);
+		enc_cfg_ex.sar_width = stream_cfg.arg.h264_sar.sar_width;
+		enc_cfg_ex.sar_height = stream_cfg.arg.h264_sar.sar_height;
+	} else if (type == IAV_STREAM_TYPE_H265) {
+		AM_IOCTL(fd_iav, IAV_IOC_GET_H265_CONFIG, &h26x_cfg);
+
+		stream_cfg.cid = IAV_H265_CFG_RC_STRATEGY;
+		AM_IOCTL(fd_iav, IAV_IOC_GET_STREAM_CONFIG, &stream_cfg);
+		enc_cfg_ex.tmp_abs_br_flag = stream_cfg.arg.h265_rc_strategy.abs_br_flag;
+
+		stream_cfg.cid = IAV_H265_CFG_BITRATE;
+		AM_IOCTL(fd_iav, IAV_IOC_GET_STREAM_CONFIG, &stream_cfg);
+		enc_cfg_ex.h26x_rc = stream_cfg.arg.h265_rc;
+
+		stream_cfg.cid = IAV_H265_CFG_SLICE;
+		AM_IOCTL(fd_iav, IAV_IOC_GET_STREAM_CONFIG, &stream_cfg);
+		enc_cfg_ex.slice_num = stream_cfg.arg.h265_slice.slice_num;
+		enc_cfg_ex.slices_per_info = stream_cfg.arg.h265_slice.slices_per_info;
+
+		stream_cfg.cid = IAV_H265_CFG_FORCE_PSKIP;
+		AM_IOCTL(fd_iav, IAV_IOC_GET_STREAM_CONFIG, &stream_cfg);
+		enc_cfg_ex.h26x_pskip = stream_cfg.arg.h265_pskip;
+
+		stream_cfg.cid = IAV_H265_CFG_FRAME_DROP;
+		AM_IOCTL(fd_iav, IAV_IOC_GET_STREAM_CONFIG, &stream_cfg);
+		enc_cfg_ex.h26x_drop_frame = stream_cfg.arg.h265_drop_frame;
+
+		stream_cfg.cid = IAV_H265_CFG_SAR;
+		AM_IOCTL(fd_iav, IAV_IOC_GET_STREAM_CONFIG, &stream_cfg);
+		enc_cfg_ex.sar_width = stream_cfg.arg.h265_sar.sar_width;
+		enc_cfg_ex.sar_height = stream_cfg.arg.h265_sar.sar_height;
+	} else {
+		AM_IOCTL(fd_iav, IAV_IOC_GET_MJPEG_CONFIG, &mjpeg_cfg);
+
+		stream_cfg.cid = IAV_MJPEG_CFG_QUALITY;
+		AM_IOCTL(fd_iav, IAV_IOC_GET_STREAM_CONFIG, &stream_cfg);
+		enc_cfg_ex.tmp_abs_br_flag = stream_cfg.arg.mjpeg_quality;
+	}
+	stream_cfg.cid = IAV_STMCFG_DUMMY_LATENCY;
+	AM_IOCTL(fd_iav, IAV_IOC_GET_STREAM_CONFIG, &stream_cfg);
+	enc_cfg_ex.stream_dummy_latency = stream_cfg.arg.stream_dummy_latency;
+
+	// make id invalid, so as to not be caught by memcmp()
+	h26x_cfg.id = ~0x0;
+	enc_cfg_ex.h26x_rc.id = ~0x0;
+
+	if (h_cfg) {
+		memcpy(h_cfg, &h26x_cfg, sizeof(h26x_cfg));
+	}
+	if (cfg_ex) {
+		memcpy(cfg_ex, &enc_cfg_ex, sizeof(enc_cfg_ex));
+	}
+	if (m_cfg) {
+		memcpy(m_cfg, &mjpeg_cfg, sizeof(mjpeg_cfg));
+	}
+	return 0;
+}
+
+static int query_stream_info(int stream_id, struct stream_info *info)
+{
+	struct iav_queryinfo query_info;
+	int state = IAV_STREAM_STATE_UNKNOWN;
+	struct iav_stream_format *format;
+	struct iav_stream_cfg cfg_fmt, cfg_fps;
+	struct stream_info out;
+
+	memset(&out, 0, sizeof(out));
+
+    if ((fd_iav = open("/dev/iav", O_RDWR, 0)) < 0) 
+    {
+        perror("/dev/iav");
+        return -1;
+	}
+
+    if (map_bsb() < 0) 
+    {
+        fprintf(stderr, "map bsb failed\n");
+        return -1;
+    }
+
+	// query stream state
+	memset(&query_info, 0, sizeof(query_info));
+	query_info.qid = IAV_INFO_STREAM;
+	query_info.arg.stream.id = stream_id;
+	AM_IOCTL(fd_iav, IAV_IOC_QUERY_INFO, &query_info);
+	state = query_info.arg.stream.state;
+	switch (state) {
+	case IAV_STREAM_STATE_IDLE:
+	case IAV_STREAM_STATE_STARTING:
+	case IAV_STREAM_STATE_ENCODING:
+	case IAV_STREAM_STATE_STOPPING:
+		out.state = state;
+		break;
+	default:
+		out.state = IAV_STREAM_STATE_UNKNOWN;
+		return state;
+	}
+	// query stream format
+	memset(&cfg_fmt, 0, sizeof(cfg_fmt));
+	cfg_fmt.id = stream_id;
+	cfg_fmt.cid = IAV_STMCFG_FORMAT;
+	AM_IOCTL(fd_iav, IAV_IOC_GET_STREAM_CONFIG, &cfg_fmt);
+	format = &cfg_fmt.arg.format;
+	switch (format->type) {
+	case IAV_STREAM_TYPE_H264:
+	case IAV_STREAM_TYPE_H265:
+	case IAV_STREAM_TYPE_MJPEG:
+		out.type = format->type;
+		out.canvas = format->enc_src_id;
+		out.win.x = format->enc_win.x;
+		out.win.y = format->enc_win.y;
+		out.win.width = format->enc_win.width;
+		out.win.height = format->enc_win.height;
+		out.hflip = format->hflip;
+		break;
+	default:
+		out.type = IAV_STREAM_TYPE_INVALID;
+		return state;
+	}
+	// query fps
+	memset(&cfg_fps, 0, sizeof(cfg_fps));
+	cfg_fps.id = stream_id;
+	cfg_fps.cid = IAV_STMCFG_FPS;
+	AM_IOCTL(fd_iav, IAV_IOC_GET_STREAM_CONFIG, &cfg_fps);
+	out.abs_fps = enable_hp_fps ? cfg_fps.arg.fps.abs_fps_hp : cfg_fps.arg.fps.abs_fps;
+
+	if (info != NULL) {
+		query_enc_cfg(stream_id, out.type, &out.h26x_cfg, &out.extra, &out.mjpeg_cfg);
+		memcpy(info, &out, sizeof(out));
+	}
+
+	return state;
+}
+
+// Simple bus message handler
+static void on_bus_message(GstBus * bus, GstMessage * message, gpointer user_data)
+{
+    (void)bus;
+    GstElement *pipeline = GST_ELEMENT(user_data);
+    const gchar *pipeline_name = GST_OBJECT_NAME(pipeline);
+
+    switch (GST_MESSAGE_TYPE(message)) {
+        case GST_MESSAGE_ERROR: {
+            GError *err;
+            gchar *debug;
+            gst_message_parse_error(message, &err, &debug);
+            g_printerr("%s: Error: %s\n", pipeline_name, err->message);
+            g_error_free(err);
+            g_free(debug);
+            break;
+        }
+        case GST_MESSAGE_WARNING: {
+            GError *err;
+            gchar *debug;
+            gst_message_parse_warning(message, &err, &debug);
+            g_printerr("%s: Warning: %s\n", pipeline_name, err->message);
+            g_error_free(err);
+            g_free(debug);
+            break;
+        }
+        case GST_MESSAGE_EOS:
+            g_print("%s: End of stream\n", pipeline_name);
+            break;
+        default:
+            break;
+    }
+}
+
+// Helpers for parsers / payloaders
+static const char * get_video_parser(const char * format)
+{
+    if (!format || strcmp(format, "h264") == 0) return "h264parse";
+    if (strcmp(format, "h265") == 0 || strcmp(format, "hevc") == 0) return "h265parse";
+    if (strcmp(format, "mjpeg") == 0 || strcmp(format, "jpeg") == 0) return "identity";
+    return "h264parse";
+}
+
+static const char * get_video_payloader(const char * format)
+{
+    if (!format || strcmp(format, "h264") == 0) return "rtph264pay";
+    if (strcmp(format, "h265") == 0 || strcmp(format, "hevc") == 0) return "rtph265pay";
+    if (strcmp(format, "mjpeg") == 0 || strcmp(format, "jpeg") == 0) return "rtpjpegpay";
+    return "rtph264pay";
+}
+
+// Helper functions for audio parsers / payloaders
+static const char * get_audio_parser(const char * format, const char * encoder)
+{
+    if (format) {
+        if (strcmp(format, "opus") == 0) return "opusparse";
+        if (strcmp(format, "aac") == 0) return "aacparse";
+    }
+    if (encoder) {
+        if (strstr(encoder, "opus")) return "opusparse";
+        if (strstr(encoder, "aac")) return "aacparse";
+    }
+    return "opusparse";  // default
+}
+
+static const char * get_audio_payloader(const char * format, const char * encoder)
+{
+    if (format) {
+        if (strcmp(format, "opus") == 0) return "rtpopuspay";
+        if (strcmp(format, "aac") == 0) return "rtpmp4apay";
+    }
+    if (encoder) {
+        if (strstr(encoder, "opus")) return "rtpopuspay";
+        if (strstr(encoder, "aac")) return "rtpmp4apay";
+    }
+    return "rtpopuspay";  // default
+}
+
+/* Build enc string compatible with amba_venccap2 with extended parameters */
+/* gst-launch-1.0 -v -e amba_venccap stream-id=0 enc=stream_id:0,stop:1,canvas-id:0,type:h265,stream-output:0.0.1920.1080,frame_factor:1/15,idr_interval:1,M:1,N:30,start:1 */
+static gchar * build_enc_string(gint stream_id, const char *fmt, gint w, gint h, gint br)
+{
+    /* Basic format: stream_id:%d,type:%s,stream-output:0.0.W.H,bitrate:%d,start:1
+     * Extended format can include: fps, gop, profile, level, quality
+     */
+    GString *enc_str = g_string_new(NULL);
+    
+    g_string_append_printf(enc_str, "stream_id:%d,type:%s,stream-output:0.0.%d.%d,bitrate:%d",
+        stream_id, fmt ? fmt : "h264", w, h, br);
+    
+    /* Add frame_factor if set */
+    if (video_fps > 0) {
+        g_string_append_printf(enc_str, ",frame_factor:%d/%d", video_fps, video_fps);
+    }
+
+    #if 0
+    /* Add GOP size if set M:1,N:30 */
+    if (video_gop > 0) {
+        g_string_append_printf(enc_str, ",gop:%d", video_gop);
+    }
+    
+    /* Add profile for H264/H265 */
+    if (video_profile && (strcmp(fmt, "h264") == 0 || strcmp(fmt, "h265") == 0)) {
+        g_string_append_printf(enc_str, ",profile:%s", video_profile);
+    }
+    
+    /* Add level for H264/H265 */
+    if (video_level && (strcmp(fmt, "h264") == 0 || strcmp(fmt, "h265") == 0)) {
+        g_string_append_printf(enc_str, ",level:%s", video_level);
+    }
+    #endif
+    
+    /* Add quality for MJPEG */
+    if (strcmp(fmt, "mjpeg") == 0 || strcmp(fmt, "jpeg") == 0) {
+        g_string_append_printf(enc_str, ",quality:%d", video_quality);
+    }
+    
+    g_string_append(enc_str, ",start:1");
+    
+    gchar *result = g_strdup(enc_str->str);
+    g_string_free(enc_str, TRUE);
+    return result;
+}
+
+
+
+/* Update encoding parameters dynamically using g_object_set */
+static int update_video_encoding_params(const char*key,const char*valstr)
+{
+    // 步骤1：校验输入参数非空
+    if (!key || !valstr) {
+        g_printerr("[ERROR] Invalid input: key or valstr is NULL\n");
+        return -1;
+    }
+
+    // 步骤2：获取 venccap 元件
+    if (!video_source_element) {
+        /* Try to get element from pipeline if it exists */
+        if (video_source_pipeline) {
+            video_source_element = gst_bin_get_by_name(GST_BIN(video_source_pipeline), "venccap");
+            if (!video_source_element) {
+                g_printerr("[WARNING] Could not find venccap element in pipeline, will recreate pipeline\n");
+                return -1;
+            }
+        } else {
+            g_printerr("[WARNING] Video source pipeline not created yet\n");
+            return -1;
+        }
+    }
+     // 步骤3：校验元件和管道有效性
+    if (!GST_IS_ELEMENT(video_source_element) || !GST_IS_ELEMENT(video_source_pipeline)) {
+        g_printerr("[ERROR] Invalid GStreamer element/pipeline\n");
+        return -1;
+    }
+
+    // 步骤4：核心参数修改
+    GString *enc = g_string_new(NULL);
+    if(strcmp(key,"fps")==0){
+        g_string_append_printf(enc, "stream_id:1,%s:%s/%s","frame_factor",valstr,"30");
+    }else{
+        g_string_append_printf(enc, "stream_id:1,%s:%s",key,valstr);
+    }
+    
+
+    g_print("[DEBUG] enc = %s\n",enc->str);
+
+    // 步骤3：配置 enc 复合属性（传递 GString 的 str 成员，获取 C 风格字符串）
+    g_object_set(GST_OBJECT(video_source_element), "enc", enc->str, NULL);
+
+    // 3. 回读属性值（使用 g_object_get）
+    gchar *actual_enc_config = NULL; // 用于存储回读的属性值
+    g_object_get(GST_OBJECT(video_source_element),
+                 "enc", &actual_enc_config, // 传入变量地址，用于接收属性值
+                 NULL);
+
+    g_print("[DEBUG] actual_enc_config = %s\n",actual_enc_config);
+
+    // 5. 释放回读得到的字符串资源（避免内存泄漏，g_object_get 会自动分配内存）
+    if (actual_enc_config) {
+        g_free(actual_enc_config);
+    }
+
+    // 步骤4：释放 GString（使用专属释放函数，第二个参数为 FALSE 表示同时释放内部字符串）
+    g_string_free(enc, TRUE);
+    enc = NULL; // 置空避免野指针
+
+    // 步骤10：打印完整当前配置
+    g_print("[INFO] Current full config: stream_id=%d, format=%s, resolution=%dx%d, bitrate=%d, fps=%d, gop=%d\n",
+        video_stream_id,( video_format ? video_format : "h264"), video_width, video_height, video_bitrate, video_fps, video_gop);
+    
+    return 0;
+}
+
+static int create_video_source_pipeline(void)
+{
+    GstBus *bus;
+    gchar *launch_line = NULL;
+    gchar *enc = build_enc_string(video_stream_id, video_format, video_width, video_height, video_bitrate);
+    const char *interpipe_name = interpipe_video_name ? interpipe_video_name : DEFAULT_INTERPIPE_VIDEO_NAME;
+
+    // build launch line: amba_venccap2 name=venccap stream-id={id} enc={enc} ! queue ! interpipesink
+    gchar* caps_str = NULL;
+    if (g_strcmp0(video_format, "h265") == 0) {
+        caps_str = g_strdup("video/x-h265, stream-format=byte-stream, alignment=nal, framerate=30/1");
+    } else if (g_strcmp0(video_format, "h264") == 0) {
+        // 同理：移除末尾的 ! 符号
+        caps_str = g_strdup("video/x-h264, stream-format=byte-stream, alignment=nal, framerate=30/1");
+    } else {
+        // 其他格式默认无 caps
+        caps_str = g_strdup("");
+    }
+
+    // 拼接逻辑优化：仅在 caps_str 非空时添加 ! 分隔符
+    if (enc && strlen(enc) > 0) {
+        if (strlen(caps_str) > 0) {
+            // 有 enc 且有 caps：enc ! caps ! queue
+            launch_line = g_strdup_printf (
+                "amba_venccap2 name=venccap stream-id=%d enc=%s ! %s ! queue ! "
+                "interpipesink name=%s max-buffers=0 sync=false async=false",  // 补充同步参数
+                video_stream_id, enc, caps_str, interpipe_name);
+        } else {
+            // 有 enc 但无 caps：enc ! queue
+            launch_line = g_strdup_printf (
+                "amba_venccap2 name=venccap stream-id=%d enc=%s ! queue ! "
+                "interpipesink name=%s max-buffers=0 sync=false async=false",
+                video_stream_id, enc, interpipe_name);
+        }
+    } else {
+        if (strlen(caps_str) > 0) {
+            // 无 enc 但有 caps：! caps ! queue
+            launch_line = g_strdup_printf (
+                "amba_venccap2 stream-id=%d ! %s ! queue ! "
+                "interpipesink name=%s max-buffers=0 sync=false async=false",
+                video_stream_id, caps_str, interpipe_name);
+        } else {
+            // 无 enc 且无 caps：直接 ! queue
+            launch_line = g_strdup_printf (
+                "amba_venccap2 stream-id=%d ! queue ! "
+                "interpipesink name=%s max-buffers=0 sync=false async=false",
+                video_stream_id, interpipe_name);
+        }
+    }
+
+   
+    g_print("[DEBUG] create_video_source_pipeline of launch_line = %s\n",launch_line);
+    g_free(enc);  // Free enc string after use
+
+
+    if (video_source_pipeline) {
+        if (video_source_element && GST_IS_OBJECT(video_source_element)) {
+            gst_object_unref(video_source_element);
+            video_source_element = NULL;
+        }
+        gst_element_set_state(video_source_pipeline, GST_STATE_NULL);
+        if (GST_IS_OBJECT(video_source_pipeline)) {
+            gst_object_unref(video_source_pipeline);
+        }
+        video_source_pipeline = NULL;
+    }
+
+    video_source_pipeline = gst_parse_launch(launch_line, NULL);
+    g_free(launch_line);
+
+    if (!video_source_pipeline) {
+        g_printerr("Failed to create video source pipeline\n");
+        return -1;
+    }
+
+
+    /* Get reference to amba_venccap2 element for dynamic property updates */
+    video_source_element = gst_bin_get_by_name(GST_BIN(video_source_pipeline), "venccap");
+    if (!video_source_element) {
+        g_printerr("[WARNING] Could not find venccap element in pipeline\n");
+        /* Continue anyway, pipeline will work but dynamic updates won't */
+    }
+
+    bus = gst_pipeline_get_bus(GST_PIPELINE(video_source_pipeline));
+    gst_bus_add_signal_watch(bus);
+    g_signal_connect(bus, "message", G_CALLBACK(on_bus_message), video_source_pipeline);
+    g_object_unref(bus);
+
+    gst_element_set_state(video_source_pipeline, GST_STATE_PLAYING);
+    return 0;
+}
+
+
+static int create_video0_source_pipeline(void)
+{
+    GstBus *bus;
+    gchar *launch_line = NULL;
+
+    const char *interpipe_name = "video0_pipe";
+
+    
+
+    // build launch line: amba_venccap2 name=venccap stream-id={id} enc={enc} ! queue ! interpipesink
+    gchar* caps_str = NULL;
+    if (g_strcmp0(video0_format, "h265") == 0) {
+        caps_str = g_strdup("video/x-h265, stream-format=byte-stream, alignment=nal, framerate=30/1");
+    } else if (g_strcmp0(video0_format, "h264") == 0) {
+        // 同理：移除末尾的 ! 符号
+        caps_str = g_strdup("video/x-h264, stream-format=byte-stream, alignment=nal, framerate=30/1");
+    } else {
+        // 其他格式默认无 caps
+        caps_str = g_strdup("");
+    }
+
+    if (strlen(caps_str) > 0) {
+         // 无 enc 但有 caps：! caps ! queue
+        launch_line = g_strdup_printf (
+            "amba_venccap2 stream-id=%d ! %s ! queue ! "
+            "interpipesink name=%s max-buffers=0 sync=false async=false",
+             0, caps_str, interpipe_name);
+    } else {
+        // 无 enc 且无 caps：直接 ! queue
+        launch_line = g_strdup_printf (
+            "amba_venccap2 stream-id=%d ! queue ! "
+            "interpipesink name=%s max-buffers=0 sync=false async=false",
+             0, interpipe_name);
+    }
+    
+
+   
+    g_print("[DEBUG] create_video0_source_pipeline of launch_line = %s\n",launch_line);
+
+
+    if (video0_source_pipeline) {
+        if (video0_source_element && GST_IS_OBJECT(video0_source_element)) {
+            gst_object_unref(video0_source_element);
+            video0_source_element = NULL;
+        }
+        gst_element_set_state(video0_source_pipeline, GST_STATE_NULL);
+        if (GST_IS_OBJECT(video0_source_pipeline)) {
+            gst_object_unref(video0_source_pipeline);
+        }
+        video0_source_pipeline = NULL;
+    }
+
+    video0_source_pipeline = gst_parse_launch(launch_line, NULL);
+    g_free(launch_line);
+
+    if (!video0_source_pipeline) {
+        g_printerr("Failed to create video source pipeline\n");
+        return -1;
+    }
+
+
+    /* Get reference to amba_venccap2 element for dynamic property updates */
+    video0_source_element = gst_bin_get_by_name(GST_BIN(video0_source_pipeline), "venccap");
+    if (!video0_source_pipeline) {
+        g_printerr("[WARNING] Could not find venccap element in pipeline\n");
+        /* Continue anyway, pipeline will work but dynamic updates won't */
+    }
+
+    bus = gst_pipeline_get_bus(GST_PIPELINE(video0_source_pipeline));
+    gst_bus_add_signal_watch(bus);
+    g_signal_connect(bus, "message", G_CALLBACK(on_bus_message), video0_source_pipeline);
+    g_object_unref(bus);
+
+    gst_element_set_state(video0_source_pipeline, GST_STATE_PLAYING);
+    return 0;
+}
+
+
+static int create_audio_source_pipeline(void)
+{
+    GstBus *bus;
+    gchar *launch_line = NULL;
+    const char *interpipe_name = interpipe_audio_name ? interpipe_audio_name : DEFAULT_INTERPIPE_AUDIO_NAME;
+    const char *encoder = audio_encoder ? audio_encoder : "opusenc";
+
+    // build launch line: {audio_source} ! queue ! {encoder} ! interpipesink
+    launch_line = g_strdup_printf("%s ! queue ! %s ! interpipesink name=%s max-buffers=0",
+        audio_source_element, encoder, interpipe_name);
+
+    if (audio_source_pipeline) {
+        gst_element_set_state(audio_source_pipeline, GST_STATE_NULL);
+        gst_object_unref(audio_source_pipeline);
+        audio_source_pipeline = NULL;
+    }
+
+    audio_source_pipeline = gst_parse_launch(launch_line, NULL);
+
+    g_print(" [DEBUG] create_audio_source_pipeline of launch_line = %s\n",launch_line);
+
+    g_free(launch_line);
+
+    if (!audio_source_pipeline) {
+        g_printerr("Failed to create audio source pipeline\n");
+        return -1;
+    }
+
+    bus = gst_pipeline_get_bus(GST_PIPELINE(audio_source_pipeline));
+    gst_bus_add_signal_watch(bus);
+    g_signal_connect(bus, "message", G_CALLBACK(on_bus_message), audio_source_pipeline);
+    g_object_unref(bus);
+
+    gst_element_set_state(audio_source_pipeline, GST_STATE_PLAYING);
+    return 0;
+}
+
+guint rtsp_source_id = 0;
+
+static int start_rtsp_server(void)
+{
+    GstRTSPMountPoints *mounts = NULL;
+    GstRTSPMediaFactory *factory = NULL;
+    gchar *rtsp_launch_line = NULL;
+    gchar *port_str = NULL;
+
+    // 完整的销毁逻辑（修复端口释放问题）
+    if (rtsp_server) {
+        // 1. 先移除RTSP服务器的监听资源（关键：释放端口）
+        if (rtsp_source_id > 0) {
+            g_source_remove(rtsp_source_id);  // 停止监听，释放端口
+            rtsp_source_id = 0;
+        }
+
+        // 2. 移除挂载点的工厂（你原有的逻辑）
+        GstRTSPMountPoints *mounts = gst_rtsp_server_get_mount_points(rtsp_server);
+        if (mounts) {
+            if (live_stream_factories) {
+                GHashTableIter iter;
+                gpointer key, value;
+                g_hash_table_iter_init(&iter, live_stream_factories);
+                while (g_hash_table_iter_next(&iter, &key, &value)) {
+                    gchar *path = (gchar*)key;
+                    gst_rtsp_mount_points_remove_factory(mounts, path);
+                }
+            }
+            g_object_unref(mounts);
+        }
+
+        // 3. 释放RTSP服务器对象（无需多余的GST_IS_OBJECT判断）
+        gst_object_unref(rtsp_server);
+        rtsp_server = NULL;
+    }
+
+    // 4. 清理工厂哈希表（你原有的逻辑）
+    if (live_stream_factories) {
+        g_hash_table_destroy(live_stream_factories);
+        live_stream_factories = NULL;
+    }
+
+    // Create server instance
+    rtsp_server = gst_rtsp_server_new();
+    if (!rtsp_server) {
+        g_printerr("Failed to create RTSP server\n");
+        return -1;
+    }
+    
+    // Set service port (must be string, not pointer)
+    port_str = g_strdup_printf("%u", rtsp_port);
+    g_object_set(rtsp_server, "service", port_str, NULL);
+    g_free(port_str);
+
+    // Get mount points
+    mounts = gst_rtsp_server_get_mount_points(rtsp_server);
+    if (!mounts) {
+        g_printerr("Failed to get RTSP mount points\n");
+        g_object_unref(rtsp_server);
+        rtsp_server = NULL;
+        return -1;
+    }
+
+    // Get parsers and payloaders based on format
+    const char * video_parser = get_video_parser(video_format);
+    const char * video_payloader = get_video_payloader(video_format);
+    const char * audio_parser = get_audio_parser(audio_format, audio_encoder);
+    const char * audio_payloader = get_audio_payloader(audio_format, audio_encoder);
+
+    g_print("  [DEBUG] start_rtsp_server: video_parser = %s,video_payloader = %s,audio_parser = %s,audio_payloader = %s\n ",
+        video_parser,video_payloader,audio_parser,audio_payloader);
+
+
+    // g_print("[DEBUG] rtsp_launch_line = %s\n",rtsp_launch_line);
+    // Create factory
+
+    // 第一步：仍保留 H265 caps 约束（核心不能丢）
+    gchar* video_caps_str = g_strdup("");
+    if (g_strcmp0(video_format, "h265") == 0) {
+        video_caps_str = g_strdup("video/x-h265, stream-format=byte-stream, alignment=nal ! ");
+    } else if (g_strcmp0(video_format, "h264") == 0) {
+        video_caps_str = g_strdup("video/x-h264, stream-format=byte-stream, alignment=nal ! ");
+    }
+
+    // Build RTSP launch line
+    if (audio_enabled) {
+        // Video + Audio RTSP stream
+        if (strcmp(video_parser, "identity") == 0) {
+            rtsp_launch_line = g_strdup_printf(
+                "( "
+                // 关键：改回 listen-to，保留 caps 约束
+                "interpipesrc listen-to=%s is-live=true do-timestamp=true stream-sync=0 ! %s"
+                "queue ! "
+                "%s name=pay0 pt=96 "
+                "interpipesrc listen-to=%s is-live=true do-timestamp=true stream-sync=0 ! "
+                "queue ! %s ! "
+                "%s name=pay1 pt=97 "
+                ")",
+                interpipe_video_name, video_caps_str,
+                video_payloader,
+                interpipe_audio_name, audio_parser, audio_payloader);
+        } else {
+            rtsp_launch_line = g_strdup_printf(
+                "( "
+                // 关键：改回 listen-to，保留 caps 约束
+                "interpipesrc listen-to=%s is-live=true do-timestamp=true stream-sync=0 ! %s"
+                "queue ! %s ! "
+                "%s name=pay0 pt=96 "
+                "interpipesrc listen-to=%s is-live=true do-timestamp=true stream-sync=0 ! "
+                "queue ! %s ! "
+                "%s name=pay1 pt=97 "
+                ")",
+                interpipe_video_name, video_caps_str,
+                video_parser, video_payloader,
+                interpipe_audio_name, audio_parser, audio_payloader);
+        }
+    } else {
+        // Video only RTSP stream（你的场景）
+        if (strcmp(video_parser, "identity") == 0) {
+            rtsp_launch_line = g_strdup_printf(
+                "( "
+                // 关键：改回 listen-to，保留 caps 约束
+                "interpipesrc listen-to=%s is-live=true do-timestamp=true stream-sync=0 ! %s"
+                "queue ! "
+                "%s name=pay0 pt=96 "
+                ")",
+                interpipe_video_name, video_caps_str,
+                video_payloader);
+        } else {
+            rtsp_launch_line = g_strdup_printf(
+                "( "
+                // 关键：改回 listen-to，保留 caps 约束
+                "interpipesrc listen-to=%s is-live=true do-timestamp=true stream-sync=0 ! %s"
+                "queue ! %s ! "
+                "%s name=pay0 pt=96 "
+                ")",
+                interpipe_video_name, video_caps_str,
+                video_parser, video_payloader);
+        }
+    }
+
+    // 释放内存
+    g_free(video_caps_str);
+    // 打印验证
+    g_print("[DEBUG] Final rtsp_launch_line: %s\n", rtsp_launch_line);
+
+
+
+    factory = gst_rtsp_media_factory_new();
+    if (!factory) {
+        g_printerr("Failed to create RTSP media factory\n");
+        g_object_unref(mounts);
+        g_object_unref(rtsp_server);
+        rtsp_server = NULL;
+        g_free(rtsp_launch_line);
+        return -1;
+    }
+    
+    // Set launch line and shared flag
+    gst_rtsp_media_factory_set_launch(factory, rtsp_launch_line);
+    g_free(rtsp_launch_line);
+    gst_rtsp_media_factory_set_shared(factory, TRUE);
+    
+    // Attach factory to mount point
+    gst_rtsp_mount_points_add_factory(mounts, "/live", factory);
+    
+    // Store factory in hash table for management
+    // Note: gst_rtsp_mount_points_add_factory will take ownership of the factory reference
+    // So we need to add a ref for our hash table
+    if (!live_stream_factories) {
+        live_stream_factories = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_object_unref);
+    }
+    g_object_ref(factory);  // Add ref for hash table
+    g_hash_table_insert(live_stream_factories, g_strdup("/live"), factory);
+
+    // Don't need the ref to mounts anymore
+    g_object_unref(mounts);
+    mounts = NULL;
+
+    // Attach server to default maincontext
+
+    // 启动RTSP服务器的代码
+    if (rtsp_server) {
+        // 绑定端口并保存source_id
+        rtsp_source_id = gst_rtsp_server_attach(rtsp_server, NULL);
+        if (rtsp_source_id == 0) {
+            gst_object_unref(rtsp_server);
+
+            g_printerr("Failed to attach RTSP server\n");
+            // Clean up on failure
+            // Note: factory was added to mount points, which takes ownership
+            // But we also added a ref for hash table, so we need to remove from hash table first
+            if (live_stream_factories) {
+                g_hash_table_remove(live_stream_factories, "/live");
+                g_hash_table_destroy(live_stream_factories);
+                live_stream_factories = NULL;
+            }
+            // Remove factory from mount points before unref
+            mounts = gst_rtsp_server_get_mount_points(rtsp_server);
+            if (mounts) {
+                gst_rtsp_mount_points_remove_factory(mounts, "/live");
+                g_object_unref(mounts);
+            }
+            if (GST_IS_OBJECT(rtsp_server)) {
+                gst_object_unref(rtsp_server);
+            }
+            rtsp_server = NULL;
+            return -1;
+        }
+    }
+
+    g_print("RTSP server started at rtsp://127.0.0.1:%u/live\n", rtsp_port);
+
+    return 0;
+}
+
+/* Date folder format configuration (default: YYYY-MM-DD) */
+static gchar *date_folder_format = NULL;
+#define DEFAULT_DATE_FORMAT "%Y-%m-%d"
+
+/* Storage threshold: when free space is below this percentage, start deleting old files */
+#define STORAGE_THRESHOLD_PERCENT 10  /* 10% free space threshold */
+
+/* Generate date folder name based on format */
+static gchar* get_date_folder_name(const gchar *format)
+{
+    time_t now = time(NULL);
+    struct tm *tm_info = localtime(&now);
+    gchar date_str[256];
+    
+    if (!format) format = DEFAULT_DATE_FORMAT;
+    strftime(date_str, sizeof(date_str), format, tm_info);
+    return g_strdup(date_str);
+}
+
+/* Get full path with date folder */
+static gchar* get_date_folder_path(const gchar *base_dir, const gchar *format)
+{
+    gchar *date_folder = get_date_folder_name(format);
+    gchar *full_path = g_build_filename(base_dir, date_folder, NULL);
+    g_free(date_folder);
+    return full_path;
+}
+
+/* Check storage space and return free space percentage */
+static double get_storage_free_percent(const gchar *path)
+{
+    struct statvfs vfs;
+    if (statvfs(path, &vfs) != 0) {
+        g_printerr("[WARNING] Failed to get storage info for %s: %s\n", path, strerror(errno));
+        return 100.0;  /* Assume enough space if can't check */
+    }
+    
+    unsigned long long total = (unsigned long long)vfs.f_blocks * vfs.f_frsize;
+    unsigned long long free = (unsigned long long)vfs.f_bavail * vfs.f_frsize;
+    
+    if (total == 0) return 0.0;
+    return (double)free * 100.0 / (double)total;
+}
+
+/* Compare function for sorting files by modification time (oldest first) */
+static gint compare_file_mtime(gconstpointer a, gconstpointer b)
+{
+    const gchar *file_a = *(const gchar**)a;
+    const gchar *file_b = *(const gchar**)b;
+    struct stat st_a, st_b;
+    
+    if (stat(file_a, &st_a) != 0) return 1;
+    if (stat(file_b, &st_b) != 0) return -1;
+    
+    if (st_a.st_mtime < st_b.st_mtime) return -1;
+    if (st_a.st_mtime > st_b.st_mtime) return 1;
+    return 0;
+}
+
+/* Compare function for sorting directories by name (oldest first, assuming date format) */
+static gint compare_dir_name(gconstpointer a, gconstpointer b)
+{
+    const gchar *dir_a = *(const gchar**)a;
+    const gchar *dir_b = *(const gchar**)b;
+    return strcmp(dir_a, dir_b);
+}
+
+/* Delete oldest files in a directory until free space is above threshold */
+static void cleanup_old_files(const gchar *base_dir, gboolean is_video)
+{
+    double free_percent = get_storage_free_percent(base_dir);
+    
+    if (free_percent > STORAGE_THRESHOLD_PERCENT) {
+        return;  /* Enough free space */
+    }
+    
+    g_print("[INFO] Storage space low (%.2f%% free), cleaning up old files...\n", free_percent);
+    
+    /* First, try to delete old date folders */
+    DIR *dir = opendir(base_dir);
+    if (!dir) return;
+    
+    GList *date_dirs = NULL;
+    struct dirent *entry;
+    
+    /* Collect all date folders */
+    while ((entry = readdir(dir)) != NULL) {
+        if (entry->d_name[0] == '.') continue;
+        gchar *full_path = g_build_filename(base_dir, entry->d_name, NULL);
+        struct stat st;
+        if (stat(full_path, &st) == 0 && S_ISDIR(st.st_mode)) {
+            date_dirs = g_list_append(date_dirs, full_path);
+        } else {
+            g_free(full_path);
+        }
+    }
+    closedir(dir);
+    
+    /* Sort directories by name (oldest first) */
+    date_dirs = g_list_sort(date_dirs, compare_dir_name);
+    
+    /* Delete oldest folders until we have enough space */
+    GList *l = date_dirs;
+    while (l && free_percent <= STORAGE_THRESHOLD_PERCENT) {
+        gchar *dir_path = (gchar*)l->data;
+        
+        /* Try to delete all files in this directory */
+        DIR *subdir = opendir(dir_path);
+        if (subdir) {
+            GList *files = NULL;
+            struct dirent *subentry;
+            
+            while ((subentry = readdir(subdir)) != NULL) {
+                if (subentry->d_name[0] == '.') continue;
+                gchar *file_path = g_build_filename(dir_path, subentry->d_name, NULL);
+                struct stat st;
+                if (stat(file_path, &st) == 0 && S_ISREG(st.st_mode)) {
+                    files = g_list_append(files, file_path);
+                } else {
+                    g_free(file_path);
+                }
+            }
+            closedir(subdir);
+            
+            /* Sort files by modification time (oldest first) */
+            files = g_list_sort(files, compare_file_mtime);
+            
+            /* Delete files one by one */
+            GList *f = files;
+            while (f && free_percent <= STORAGE_THRESHOLD_PERCENT) {
+                gchar *file_path = (gchar*)f->data;
+                if (unlink(file_path) == 0) {
+                    g_print("[INFO] Deleted old file: %s\n", file_path);
+                }
+                g_free(file_path);
+                f = f->next;
+                
+                free_percent = get_storage_free_percent(base_dir);
+            }
+            
+            g_list_free(files);
+        }
+        
+        /* Check if directory is now empty, if so, remove it */
+        DIR *checkdir = opendir(dir_path);
+        if (checkdir) {
+            gboolean empty = TRUE;
+            struct dirent *checkentry;
+            while ((checkentry = readdir(checkdir)) != NULL) {
+                if (checkentry->d_name[0] != '.') {
+                    empty = FALSE;
+                    break;
+                }
+            }
+            closedir(checkdir);
+            
+            if (empty) {
+                if (rmdir(dir_path) == 0) {
+                    g_print("[INFO] Removed empty directory: %s\n", dir_path);
+                }
+            }
+        }
+        
+        l = l->next;
+        free_percent = get_storage_free_percent(base_dir);
+    }
+    
+    /* Free directory list */
+    g_list_free_full(date_dirs, g_free);
+    
+    /* If still not enough space, delete files in root directory (non-date-folder files) */
+    if (free_percent <= STORAGE_THRESHOLD_PERCENT) {
+        dir = opendir(base_dir);
+        if (dir) {
+            GList *root_files = NULL;
+            while ((entry = readdir(dir)) != NULL) {
+                if (entry->d_name[0] == '.') continue;
+                gchar *file_path = g_build_filename(base_dir, entry->d_name, NULL);
+                struct stat st;
+                if (stat(file_path, &st) == 0 && S_ISREG(st.st_mode)) {
+                    root_files = g_list_append(root_files, file_path);
+                } else {
+                    g_free(file_path);
+                }
+            }
+            closedir(dir);
+            
+            root_files = g_list_sort(root_files, compare_file_mtime);
+            
+            GList *f = root_files;
+            while (f && free_percent <= STORAGE_THRESHOLD_PERCENT) {
+                gchar *file_path = (gchar*)f->data;
+                if (unlink(file_path) == 0) {
+                    g_print("[INFO] Deleted old root file: %s\n", file_path);
+                }
+                g_free(file_path);
+                f = f->next;
+                free_percent = get_storage_free_percent(base_dir);
+            }
+            
+            g_list_free(root_files);
+        }
+    }
+    
+    g_print("[INFO] Cleanup completed. Free space: %.2f%%\n", get_storage_free_percent(base_dir));
+}
+
+/* Forward declaration */
+static gchar *json_escape_string(const char *str);
+
+/* Helper function to update a JSON value in a section - returns new string */
+static gchar* update_json_value_in_section(const gchar *contents, const gchar *section_name, 
+                                           const gchar *key, const gchar *new_value, gboolean is_string)
+{
+    /* Find the section */
+    const gchar *section_start = strstr(contents, section_name);
+    if (!section_start) return NULL;
+    
+    /* Find the opening brace of the section */
+    section_start = strchr(section_start, '{');
+    if (!section_start) return NULL;
+    
+    /* Find the key */
+    const gchar *key_pos = strstr(section_start, key);
+    if (!key_pos) return NULL;
+    
+    /* Find the value after the colon */
+    const gchar *value_start = strchr(key_pos, ':');
+    if (!value_start) return NULL;
+    value_start++;  /* Skip colon */
+    
+    /* Skip whitespace */
+    while (*value_start == ' ' || *value_start == '\t') value_start++;
+    
+    /* Find the end of the value */
+    const gchar *value_end = value_start;
+    if (is_string) {
+        if (*value_end == '"') {
+            value_end++;  /* Skip opening quote */
+            while (*value_end && *value_end != '"') {
+                if (*value_end == '\\') value_end++;  /* Skip escaped characters */
+                value_end++;
+            }
+            if (*value_end == '"') value_end++;  /* Skip closing quote */
+        } else {
+            return NULL;
+        }
+    } else {
+        /* Number or boolean */
+        while (*value_end && *value_end != ',' && *value_end != '}' && *value_end != '\n') {
+            value_end++;
+        }
+    }
+    
+    /* Build new string with replaced value */
+    gsize prefix_len = value_start - contents;
+    gsize suffix_len = strlen(value_end);
+    
+    GString *new_contents = g_string_new_len(contents, prefix_len);
+    if (is_string) {
+        gchar *escaped = json_escape_string(new_value);
+        g_string_append_printf(new_contents, "\"%s\"", escaped);
+        g_free(escaped);
+    } else {
+        g_string_append(new_contents, new_value);
+    }
+    g_string_append_len(new_contents, value_end, suffix_len);
+    
+    gchar *result = g_string_free(new_contents, FALSE);
+    return result;
+}
+
+/* Save encoding configuration to camera_config.json */
+static void save_encoding_config_to_file(void)
+{
+    const gchar *config_file = "camera_config.json";
+    gchar *contents = NULL;
+    gsize length = 0;
+    GError *error = NULL;
+    gchar value_buf[64];
+    
+    /* Read existing config file */
+    if (!g_file_get_contents(config_file, &contents, &length, &error)) {
+        g_printerr("[WARNING] Failed to read config file %s: %s. Skipping config save.\n", 
+                   config_file, error ? error->message : "unknown error");
+        if (error) g_error_free(error);
+        return;
+    }
+    
+    /* Update values in camera.default section */
+    gchar *new_contents = g_strdup(contents);
+    gchar *temp_contents = NULL;
+    gboolean updated = FALSE;
+    
+    if (video_format) {
+        temp_contents = update_json_value_in_section(new_contents, "\"default\"", "\"encoder\"", video_format, TRUE);
+        if (temp_contents) {
+            g_free(new_contents);
+            new_contents = temp_contents;
+            updated = TRUE;
+        }
+    }
+    
+    snprintf(value_buf, sizeof(value_buf), "%d", video_width);
+    temp_contents = update_json_value_in_section(new_contents, "\"default\"", "\"width\"", value_buf, FALSE);
+    if (temp_contents) {
+        g_free(new_contents);
+        new_contents = temp_contents;
+        updated = TRUE;
+    }
+    
+    snprintf(value_buf, sizeof(value_buf), "%d", video_height);
+    temp_contents = update_json_value_in_section(new_contents, "\"default\"", "\"height\"", value_buf, FALSE);
+    if (temp_contents) {
+        g_free(new_contents);
+        new_contents = temp_contents;
+        updated = TRUE;
+    }
+    
+    snprintf(value_buf, sizeof(value_buf), "%d", video_bitrate);
+    temp_contents = update_json_value_in_section(new_contents, "\"default\"", "\"bitrate\"", value_buf, FALSE);
+    if (temp_contents) {
+        g_free(new_contents);
+        new_contents = temp_contents;
+        updated = TRUE;
+    }
+    
+    snprintf(value_buf, sizeof(value_buf), "%d", video_fps);
+    temp_contents = update_json_value_in_section(new_contents, "\"default\"", "\"fps\"", value_buf, FALSE);
+    if (temp_contents) {
+        g_free(new_contents);
+        new_contents = temp_contents;
+        updated = TRUE;
+    }
+    
+    /* Write back to file */
+    if (updated) {
+        if (!g_file_set_contents(config_file, new_contents, strlen(new_contents), &error)) {
+            g_printerr("[WARNING] Failed to write config file %s: %s\n", 
+                       config_file, error ? error->message : "unknown error");
+            if (error) g_error_free(error);
+        } else {
+            g_print("[INFO] Encoding configuration saved to %s\n", config_file);
+        }
+    }
+    
+    g_free(new_contents);
+    g_free(contents);
+}
+
+// Initialize directories
+static void init_directories(void)
+{
+    g_mkdir_with_parents(SNAPSHOT_DIR, 0755);
+    g_mkdir_with_parents(RECORD_DIR, 0755);
+}
+
+// Add CORS headers to response
+static void add_cors_headers(SoupMessage *msg)
+{
+    soup_message_headers_replace(msg->response_headers, "Access-Control-Allow-Origin", "*");
+    soup_message_headers_replace(msg->response_headers, "Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    soup_message_headers_replace(msg->response_headers, "Access-Control-Allow-Headers", "Content-Type");
+}
+
+// Handle OPTIONS preflight request
+static void handle_options_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)query;
+    (void)client;
+    (void)user_data;
+    
+    g_print("[DEBUG] OPTIONS request for path: %s\n", path ? path : "(null)");
+    add_cors_headers(msg);
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+}
+
+// Helper to get HTTP method name
+static const char *get_method_name(SoupMessage *msg)
+{
+    // In libsoup 2.4, method is a const char* field in SoupMessage struct
+    if (!msg || !msg->method) return "UNKNOWN";
+    return msg->method;
+}
+
+// Debug helper: log request info
+static void log_request_info(const char *method, const char *path, GHashTable *query)
+{
+    g_print("[DEBUG] %s request: %s", method, path ? path : "(null)");
+    if (query && g_hash_table_size(query) > 0) {
+        g_print(" [query:");
+        GHashTableIter iter;
+        gpointer key, value;
+        g_hash_table_iter_init(&iter, query);
+        while (g_hash_table_iter_next(&iter, &key, &value)) {
+            g_print(" %s=%s", (char *)key, (char *)value);
+        }
+        g_print("]");
+    }
+    g_print("\n");
+}
+
+// Simple JSON string escape function
+static gchar *json_escape_string(const char *str)
+{
+    if (!str) return g_strdup("");
+    GString *escaped = g_string_new("");
+    for (const char *p = str; *p; p++) {
+        switch (*p) {
+            case '"': g_string_append(escaped, "\\\""); break;
+            case '\\': g_string_append(escaped, "\\\\"); break;
+            case '\b': g_string_append(escaped, "\\b"); break;
+            case '\f': g_string_append(escaped, "\\f"); break;
+            case '\n': g_string_append(escaped, "\\n"); break;
+            case '\r': g_string_append(escaped, "\\r"); break;
+            case '\t': g_string_append(escaped, "\\t"); break;
+            default:
+                if (*p < 0x20) {
+                    g_string_append_printf(escaped, "\\u%04x", (unsigned char)*p);
+                } else {
+                    g_string_append_c(escaped, *p);
+                }
+                break;
+        }
+    }
+    return g_string_free(escaped, FALSE);
+}
+
+// Snapshot handler with support for listing and downloading
+static void snapshot_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    // Check if this is a list request
+    if (strcmp(path, "/snapshot/list") == 0) {
+        GString *json_str = g_string_new("{\"snapshots\":[");
+        gboolean first = TRUE;
+
+        DIR *dir = opendir(SNAPSHOT_DIR);
+        if (dir) {
+            struct dirent *entry;
+            while ((entry = readdir(dir)) != NULL) {
+                if (entry->d_name[0] == '.') continue;
+                gchar *sub_path = g_build_filename(SNAPSHOT_DIR, entry->d_name, NULL);
+                struct stat st;
+                if (stat(sub_path, &st) == 0 && S_ISDIR(st.st_mode)) {
+                    DIR*sub_dir = opendir(sub_path);
+                    if(sub_dir){
+                        struct dirent*sub_entry;
+                         while((sub_entry = readdir(sub_dir))!=NULL){
+                            if(sub_entry->d_name[0]=='.')continue;
+                            gchar*full_path = g_build_filename(sub_path,sub_entry->d_name,NULL);
+                            struct stat sub_st;
+                            if(stat(full_path,&sub_st)==0&&S_ISREG(sub_st.st_mode)){
+                                if (!first) g_string_append(json_str, ",");
+                                first = FALSE;
+                                // Escape filename for JSON
+                                char full_name[50]={0};
+                                strcpy(full_name,entry->d_name);
+                                strcat(full_name,"/");
+                                strcat(full_name,sub_entry->d_name);
+                                gchar *escaped_name = json_escape_string(full_name);
+                                g_string_append_printf(json_str, "{\"name\":\"%s\",\"size\":%ld,\"mtime\":%ld}",
+                                    escaped_name, (long)sub_st.st_size, (long)sub_st.st_mtime);
+                                g_free(escaped_name);
+                            }
+                            g_free(full_path);
+                         }
+                        closedir(sub_dir);
+                    }
+                }
+                g_free(sub_path);
+            }
+            closedir(dir);
+        }
+
+        g_string_append(json_str, "]}");
+
+        soup_message_set_status(msg, SOUP_STATUS_OK);
+        soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, json_str->str, json_str->len);
+        g_string_free(json_str, TRUE);
+        return;
+    }
+
+    // Check if this is a download request: /snapshot/download/<filename>
+    if (g_str_has_prefix(path, "/snapshot/download/")) {
+        const char *filename = path + strlen("/snapshot/download/");
+        gchar *file_path = g_build_filename(SNAPSHOT_DIR, filename, NULL);
+        
+        struct stat st;
+        if (stat(file_path, &st) == 0 && S_ISREG(st.st_mode)) {
+            GError *err = NULL;
+            GByteArray *data = g_byte_array_new();
+            GFile *f = g_file_new_for_path(file_path);
+            GFileInputStream *stream = g_file_read(f, NULL, &err);
+            if (stream && !err) {
+                GInputStream *is = G_INPUT_STREAM(stream);
+                char buf[4096];
+                gssize r;
+                while ((r = g_input_stream_read(is, buf, sizeof(buf), NULL, &err)) > 0) {
+                    g_byte_array_append(data, (guint8*)buf, r);
+                }
+                soup_message_set_status(msg, SOUP_STATUS_OK);
+                soup_message_headers_set_content_type(msg->response_headers, "image/jpeg", NULL);
+                soup_message_headers_set_content_length(msg->response_headers, data->len);
+                {
+                    gchar *disposition = g_strdup_printf("attachment; filename=\"%s\"", filename);
+                    soup_message_headers_replace(msg->response_headers, "Content-Disposition", disposition);
+                    g_free(disposition);
+                }
+                soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, data->data, data->len);
+            } else {
+                soup_message_set_status(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR);
+            }
+            if (stream) g_object_unref(stream);
+            if (f) g_object_unref(f);
+            g_byte_array_free(data, TRUE);
+        } else {
+            soup_message_set_status(msg, SOUP_STATUS_NOT_FOUND);
+        }
+        g_free(file_path);
+        return;
+    }
+
+    // Regular snapshot capture
+    // Check storage and cleanup if needed
+    cleanup_old_files(SNAPSHOT_DIR, FALSE);
+    
+    // Get date folder path
+    gchar *date_folder_path = get_date_folder_path(SNAPSHOT_DIR, date_folder_format);
+    g_mkdir_with_parents(date_folder_path, 0755);
+    
+    gchar *filename = g_strdup_printf("snapshot_%ld.jpg", time(NULL));
+    gchar *out = g_build_filename(date_folder_path, filename, NULL);
+    g_free(date_folder_path);
+    gchar *pipeline_desc = NULL;
+    const char *fmt = video_format ? video_format : "h264";
+
+    // if (strcmp(fmt, "mjpeg") == 0 || strcmp(fmt, "jpeg") == 0) {
+    //     pipeline_desc = g_strdup_printf("amba_venccap2 stream-id=%d num-buffers=1 ! queue ! jpegparse ! filesink location=%s",
+    //         video_stream_id, out);
+    // } else if (strcmp(fmt, "h265") == 0 || strcmp(fmt, "hevc") == 0) {
+    //     pipeline_desc = g_strdup_printf("amba_venccap2 stream-id=%d num-buffers=1 ! queue ! h265parse ! avdec_h265 ! videoconvert ! jpegenc ! filesink location=%s",
+    //         video_stream_id, out);
+    // } else {
+    //     /* default h264 */
+    //     pipeline_desc = g_strdup_printf("amba_venccap2 stream-id=%d num-buffers=1 ! queue ! h264parse ! avdec_h264 ! videoconvert ! jpegenc ! filesink location=%s",
+    //         video_stream_id, out);
+    // }
+
+    pipeline_desc = g_strdup_printf("amba_venccap2 stream-id=%d num-buffers=1 ! queue ! jpegparse ! filesink location=%s",
+            2, out);
+
+    GstElement *p = gst_parse_launch(pipeline_desc, NULL);
+    g_free(pipeline_desc);
+    if (!p) {
+        soup_message_set_status(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR);
+        g_free(out);
+        g_free(filename);
+        return;
+    }
+
+    GstBus *bus = gst_element_get_bus(p);
+    gst_element_set_state(p, GST_STATE_PLAYING);
+    GstMessage *msgb = gst_bus_timed_pop_filtered(bus, GST_CLOCK_TIME_NONE, GST_MESSAGE_EOS | GST_MESSAGE_ERROR);
+    if (msgb) {
+        if (GST_MESSAGE_TYPE(msgb) == GST_MESSAGE_ERROR) {
+            soup_message_set_status(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR);
+            gst_message_unref(msgb);
+            gst_element_set_state(p, GST_STATE_NULL);
+            gst_object_unref(bus);
+            gst_object_unref(p);
+            g_free(out);
+            g_free(filename);
+            return;
+        }
+        gst_message_unref(msgb);
+    }
+    gst_element_set_state(p, GST_STATE_NULL);
+    gst_object_unref(bus);
+    gst_object_unref(p);
+
+    struct stat st;
+    if (stat(out, &st) == 0) {
+        GError *err = NULL;
+        GByteArray *data = g_byte_array_new();
+        GFile *f = g_file_new_for_path(out);
+        GFileInputStream *stream = g_file_read(f, NULL, &err);
+        if (stream && !err) {
+            GInputStream *is = G_INPUT_STREAM(stream);
+            char buf[4096];
+            gssize r;
+            while ((r = g_input_stream_read(is, buf, sizeof(buf), NULL, &err)) > 0) {
+                g_byte_array_append(data, (guint8*)buf, r);
+            }
+            soup_message_set_status(msg, SOUP_STATUS_OK);
+            soup_message_headers_set_content_type(msg->response_headers, "image/jpeg", NULL);
+            soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, data->data, data->len);
+        } else {
+            soup_message_set_status(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR);
+        }
+        if (stream) g_object_unref(stream);
+        if (f) g_object_unref(f);
+        g_byte_array_free(data, TRUE);
+    } else {
+        soup_message_set_status(msg, SOUP_STATUS_NOT_FOUND);
+    }
+    g_free(out);
+    g_free(filename);
+}
+
+// Video files request handler with support for listing and downloading
+static void videos_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    // Check if this is a list request
+    if (strcmp(path, "/videos/list") == 0) {
+        GString *json_str = g_string_new("{\"videos\":[");
+        gboolean first = TRUE;
+
+        /* Helper function to list files in a directory (recursively for date folders) */
+        void list_files_recursive(const gchar *dir_path, const gchar *relative_path) {
+            DIR *dir = opendir(dir_path);
+            if (!dir) return;
+            
+            struct dirent *entry;
+            while ((entry = readdir(dir)) != NULL) {
+                if (entry->d_name[0] == '.') continue;
+                
+                gchar *full_path = g_build_filename(dir_path, entry->d_name, NULL);
+                gchar *rel_path = relative_path ? 
+                    g_build_filename(relative_path, entry->d_name, NULL) : 
+                    g_strdup(entry->d_name);
+                struct stat st;
+                
+                if (stat(full_path, &st) == 0) {
+                    if (S_ISDIR(st.st_mode)) {
+                        /* Recursively list files in subdirectory */
+                        list_files_recursive(full_path, rel_path);
+                    } else if (S_ISREG(st.st_mode)) {
+                        if (!first) g_string_append(json_str, ",");
+                        first = FALSE;
+                        gchar *escaped_name = json_escape_string(rel_path);
+                        g_string_append_printf(json_str, "{\"name\":\"%s\",\"size\":%ld,\"mtime\":%ld}",
+                            escaped_name, (long)st.st_size, (long)st.st_mtime);
+                        g_free(escaped_name);
+                    }
+                }
+                g_free(full_path);
+                g_free(rel_path);
+            }
+            closedir(dir);
+        }
+        
+        list_files_recursive(RECORD_DIR, NULL);
+
+        g_string_append(json_str, "]}");
+
+        soup_message_set_status(msg, SOUP_STATUS_OK);
+        soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, json_str->str, json_str->len);
+        g_string_free(json_str, TRUE);
+        return;
+    }
+
+    // Check if this is a download request: /videos/download/<filename>
+    if (g_str_has_prefix(path, "/videos/download/")) {
+        const char *filename = path + strlen("/videos/download/");
+        gchar *file_path = g_build_filename(RECORD_DIR, filename, NULL);
+        
+        struct stat st;
+        if (stat(file_path, &st) == 0 && S_ISREG(st.st_mode)) {
+            GError *err = NULL;
+            GByteArray *data = g_byte_array_new();
+            GFile *f = g_file_new_for_path(file_path);
+            GFileInputStream *stream = g_file_read(f, NULL, &err);
+            if (stream && !err) {
+                GInputStream *is = G_INPUT_STREAM(stream);
+                char buf[4096];
+                gssize r;
+                while ((r = g_input_stream_read(is, buf, sizeof(buf), NULL, &err)) > 0) {
+                    g_byte_array_append(data, (guint8*)buf, r);
+                }
+                soup_message_set_status(msg, SOUP_STATUS_OK);
+                soup_message_headers_set_content_type(msg->response_headers, "video/mp4", NULL);
+                soup_message_headers_set_content_length(msg->response_headers, data->len);
+                {
+                    gchar *disposition = g_strdup_printf("attachment; filename=\"%s\"", filename);
+                    soup_message_headers_replace(msg->response_headers, "Content-Disposition", disposition);
+                    g_free(disposition);
+                }
+                soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, data->data, data->len);
+            } else {
+                soup_message_set_status(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR);
+            }
+            if (stream) g_object_unref(stream);
+            if (f) g_object_unref(f);
+            g_byte_array_free(data, TRUE);
+        } else {
+            soup_message_set_status(msg, SOUP_STATUS_NOT_FOUND);
+        }
+        g_free(file_path);
+        return;
+    }
+
+    soup_message_set_status(msg, SOUP_STATUS_NOT_FOUND);
+}
+
+// Free record stream structure
+static void free_record_stream(gpointer data)
+{
+    record_stream_t *rs = (record_stream_t *)data;
+    if (rs) {
+        if (rs->pipeline) {
+            gst_element_set_state(rs->pipeline, GST_STATE_NULL);
+            gst_object_unref(rs->pipeline);
+        }
+        g_free(rs->id);
+        g_free(rs->file_path);
+        g_free(rs->format);
+        g_free(rs);
+    }
+}
+
+// Free RTMP stream structure
+static void free_rtmp_stream(gpointer data)
+{
+    rtmp_stream_t *rs = (rtmp_stream_t *)data;
+    if (rs) {
+        if (rs->pipeline) {
+            gst_element_set_state(rs->pipeline, GST_STATE_NULL);
+            gst_object_unref(rs->pipeline);
+        }
+        g_free(rs->id);
+        g_free(rs->rtmp_url);
+        g_free(rs->video_format);
+        g_free(rs->audio_format);
+        g_free(rs);
+    }
+}
+
+// Start recording with ID
+static void start_record_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)client;
+    (void)user_data;
+
+    int MaxFile = 10;  //10 files with loop recording
+    long MaxSizeTime = 5ULL * 60ULL * 1000000000; //5 mininuts per file
+
+    
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    const char *stream_id_str = NULL;
+    const char *format_str = NULL;
+    gchar *id = NULL;
+    const char *MaxFile_str = NULL;
+    const char *MaxSizeTime_str = NULL;
+
+    if (query) {
+        stream_id_str = g_hash_table_lookup(query, "stream_id");
+        format_str = g_hash_table_lookup(query, "format");
+        const char *id_str = g_hash_table_lookup(query, "id");
+        MaxFile_str = g_hash_table_lookup(query, "max_files");
+        MaxSizeTime_str = g_hash_table_lookup(query, "max_size_time");
+        if (id_str) id = g_strdup(id_str);
+        g_printf("[DEBUG] Req record request: stream_id=%s, format=%s, id=%s, max_files=%s, max_size_time=%s\n",
+            stream_id_str,
+            format_str ,
+            id ? id : "auto",
+            MaxFile_str ? MaxFile_str : "default",
+            MaxSizeTime_str ? MaxSizeTime_str : "default");
+    }
+    g_printf("[DEBUG] Start record request: stream_id=%s, format=%s, id=%s, max_files=%s, max_size_time=%s\n",
+        stream_id_str ? stream_id_str : "default",
+        format_str ? format_str : "default",
+        id ? id : "auto",
+        MaxFile_str ? MaxFile_str : "default",
+        MaxSizeTime_str ? MaxSizeTime_str : "default");
+
+    gint stream_id = stream_id_str ? atoi(stream_id_str) : video_stream_id;
+    const char *format = format_str ? format_str : (video_format ? video_format : "h264");
+    if (MaxFile_str) {
+        MaxFile = atoi(MaxFile_str);
+        if (MaxFile <= 0) MaxFile = 10;
+    }
+    if (MaxSizeTime_str) {
+        MaxSizeTime = atoll(MaxSizeTime_str) * 1000000000ULL; // convert to nanoseconds
+        if (MaxSizeTime <= 0) MaxSizeTime = 5ULL * 60ULL * 1000000000ULL;
+    }
+
+    pthread_mutex_lock(&record_lock);
+    if (!id) {
+        id = g_strdup_printf("record_%d", ++record_counter);
+    }
+
+    // Check if ID already exists
+    if (g_hash_table_lookup(record_streams, id)) {
+        soup_message_set_status(msg, SOUP_STATUS_CONFLICT);
+        g_free(id);
+        pthread_mutex_unlock(&record_lock);
+        return;
+    }
+
+    // Check storage and cleanup if needed
+    cleanup_old_files(RECORD_DIR, TRUE);
+    
+    // Get date folder path
+    gchar *date_folder_path = get_date_folder_path(RECORD_DIR, date_folder_format);
+    g_mkdir_with_parents(date_folder_path, 0755);
+    
+    gchar *filename = g_strdup_printf("record_%s_%ld.mp4", id, time(NULL));
+    gchar *fname = g_build_filename(date_folder_path, filename, NULL);
+    // g_free(filename);
+
+    g_printf("[DEBUG] filepath = %s\n",fname);
+    
+
+    record_stream_t *rs = g_new0(record_stream_t, 1);
+    rs->id = g_strdup(id);
+    rs->file_path = fname;
+    rs->stream_id = stream_id;
+    rs->format = g_strdup(format);
+    rs->start_time = time(NULL);
+
+    const char *video_parser = get_video_parser(format);
+    gchar *desc = NULL;
+    gchar *pipe_name = g_strdup_printf("video_pipe_%d", stream_id);
+
+    const char * audio_parser = get_audio_parser(audio_format, audio_encoder);
+
+    // For different stream IDs, we need different interpipe sources
+    // For simplicity, using main pipe for now, but should be enhanced for multi-stream
+    // Video only record pipeline (audio disabled)
+    gchar *effective_filename = (char*)g_strdup_printf("%ld", time(NULL));
+
+    
+    // build launch line for record pipeline
+    char*interpipe_name = NULL;
+    if(stream_id == 1){
+        interpipe_name = interpipe_video_name;
+    }else if(stream_id == 0) {
+        interpipe_name = "video0_pipe";
+    }
+
+    if (audio_enabled) {
+        // Video + Audio record pipeline
+        // For MJPEG, identity element can be skipped, but we keep it for consistency
+        if (strcmp(video_parser, "identity") == 0) {
+            desc = g_strdup_printf (
+                "interpipesrc listen-to=%s is-live=true do-timestamp=true stream-sync=0 ! "
+                "queue ! "
+                "mux.video "
+                "interpipesrc listen-to=%s is-live=true do-timestamp=true stream-sync=0 ! "
+                "queue ! %s ! "
+                "opusdec ! audioconvert ! audioresample ! amba_aac_enc ! "  // 使用安霸硬件编码器
+                "mux.audio_0 "
+                "msplitmuxsink name=mux muxer=qtmux max-files=%d max-size-time=%llu location=%s/%s_%%08d.mp4",
+                interpipe_name,
+                interpipe_audio_name, audio_parser,
+                MaxFile, MaxSizeTime, date_folder_path, effective_filename);
+        } else {
+            desc = g_strdup_printf (
+                "interpipesrc listen-to=%s is-live=true do-timestamp=true stream-sync=0 ! "
+                "queue ! %s ! "
+                "mux.video "
+                "interpipesrc listen-to=%s is-live=true do-timestamp=true stream-sync=0 ! "
+                "queue ! %s ! "
+                "opusdec ! audioconvert ! audioresample ! amba_aac_enc ! "  // 使用安霸硬件编码器
+                "mux.audio_0 "
+                "msplitmuxsink name=mux muxer=qtmux max-files=%d max-size-time=%llu location=%s/%s_%%08d.mp4",
+                interpipe_name, video_parser,
+                interpipe_audio_name, audio_parser,
+                MaxFile, MaxSizeTime, date_folder_path, effective_filename);
+        }
+    }else{
+        if (strcmp(video_parser, "identity") == 0) {
+            desc = g_strdup_printf (
+                "interpipesrc listen-to=%s is-live=true do-timestamp=true stream-sync=0 ! "
+                "queue ! "
+                "msplitmuxsink name=mux muxer=qtmux max-files=%d max-size-time=%llu location=%s/%s_%%08d.mp4",
+                interpipe_name,
+                MaxFile, MaxSizeTime, date_folder_path,effective_filename);
+        } else {
+
+            desc = g_strdup_printf (
+                "interpipesrc listen-to=%s is-live=true do-timestamp=true stream-sync=0 ! "
+                "queue ! %s ! "
+                "msplitmuxsink name=mux muxer=qtmux max-files=%d max-size-time=%llu location=%s/%s_%%08d.mp4",
+                interpipe_name, video_parser,
+                MaxFile, MaxSizeTime,date_folder_path,effective_filename);
+        }
+    }
+
+    g_print(" [DEBUG} create record pipeline of desc = %s\n",desc);
+
+    g_free(effective_filename);
+    g_free(filename);
+    g_free(pipe_name);
+    g_free(date_folder_path);  // Free after using in pipeline description
+
+    rs->pipeline = gst_parse_launch(desc, NULL);
+    g_free(desc);
+
+    if (!rs->pipeline) {
+        free_record_stream(rs);
+        g_free(id);
+        pthread_mutex_unlock(&record_lock);
+        soup_message_set_status(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR);
+        return;
+    }
+
+    gst_element_set_state(rs->pipeline, GST_STATE_PLAYING);
+    g_hash_table_insert(record_streams, g_strdup(id), rs);
+    pthread_mutex_unlock(&record_lock);
+
+    // Return JSON with recording ID
+    gchar *json = g_strdup_printf("{\"id\": \"%s\", \"file\": \"%s\", \"stream_id\": %d, \"format\": \"%s\"}",
+        id, fname, stream_id, format);
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+    soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+    soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, json, strlen(json));
+    g_free(json);
+    g_free(id);
+}
+
+// Stop recording by ID
+static void stop_record_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    const char *id = NULL;
+    if (query) id = g_hash_table_lookup(query, "id");
+
+    if (!id) {
+        soup_message_set_status(msg, SOUP_STATUS_BAD_REQUEST);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, "Missing 'id' parameter", 20);
+        return;
+    }
+
+    pthread_mutex_lock(&record_lock);
+    record_stream_t *rs = g_hash_table_lookup(record_streams, id);
+    if (!rs) {
+        soup_message_set_status(msg, SOUP_STATUS_NOT_FOUND);
+        pthread_mutex_unlock(&record_lock);
+        return;
+    }
+
+    /* send EOS and wait briefly to finalize mp4 */
+    if (rs->pipeline && gst_element_send_event(rs->pipeline, gst_event_new_eos())) {
+        GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(rs->pipeline));
+        GstMessage *m = gst_bus_timed_pop_filtered(bus, 3 * GST_SECOND, GST_MESSAGE_EOS | GST_MESSAGE_ERROR);
+        if (m) gst_message_unref(m);
+        gst_object_unref(bus);
+    }
+
+    gchar *file_path = g_strdup(rs->file_path);
+    g_hash_table_remove(record_streams, id);
+    pthread_mutex_unlock(&record_lock);
+
+    gchar *json = g_strdup_printf("{\"id\": \"%s\", \"file\": \"%s\"}", id, file_path);
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+    soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+    soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, json, strlen(json));
+    g_free(json);
+    g_free(file_path);
+}
+
+// // Stop recording by ID
+// static void stop_record_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+// {
+//     (void)server;
+//     (void)path;
+//     (void)client;
+//     (void)user_data;
+
+//     const char *method = get_method_name(msg);
+//     if (strcmp(method, "OPTIONS") == 0) {
+//         log_request_info("OPTIONS", path, query);
+//         handle_options_request(server, msg, path, query, client, user_data);
+//         return;
+//     }
+
+//     log_request_info(method, path, query);
+//     add_cors_headers(msg);
+
+//     const char *id = NULL;
+//     if (query) id = g_hash_table_lookup(query, "id");
+
+//     if (!id) {
+//         soup_message_set_status(msg, SOUP_STATUS_BAD_REQUEST);
+//         soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, "Missing 'id' parameter", 20);
+//         return;
+//     }
+
+//     pthread_mutex_lock(&record_lock);
+//     record_stream_t *rs = g_hash_table_lookup(record_streams, id);
+//     if (!rs) {
+//         soup_message_set_status(msg, SOUP_STATUS_NOT_FOUND);
+//         pthread_mutex_unlock(&record_lock);
+//         return;
+//     }
+
+//     /* send EOS and wait briefly to finalize mp4 */
+//     if (rs->pipeline && gst_element_send_event(rs->pipeline, gst_event_new_eos())) {
+//         GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(rs->pipeline));
+//         GstMessage *m = gst_bus_timed_pop_filtered(bus, 3 * GST_SECOND, GST_MESSAGE_EOS | GST_MESSAGE_ERROR);
+//         if (m) gst_message_unref(m);
+//         gst_object_unref(bus);
+//     }
+
+//     gchar *file_path = g_strdup(rs->file_path);
+//     g_hash_table_remove(record_streams, id);
+//     pthread_mutex_unlock(&record_lock);
+
+//     gchar *json = g_strdup_printf("{\"id\": \"%s\", \"file\": \"%s\"}", id, file_path);
+//     soup_message_set_status(msg, SOUP_STATUS_OK);
+//     soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+//     soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, json, strlen(json));
+//     g_free(json);
+//     g_free(file_path);
+// }
+
+// List all active recordings
+static void list_recordings_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)query;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    GString *json_str = g_string_new("{\"recordings\":[");
+    gboolean first = TRUE;
+
+    pthread_mutex_lock(&record_lock);
+    GHashTableIter iter;
+    gpointer key, value;
+    g_hash_table_iter_init(&iter, record_streams);
+    while (g_hash_table_iter_next(&iter, &key, &value)) {
+        record_stream_t *rs = (record_stream_t *)value;
+        if (!first) g_string_append(json_str, ",");
+        first = FALSE;
+        gchar *escaped_id = json_escape_string(rs->id);
+        gchar *escaped_file = json_escape_string(rs->file_path);
+        gchar *escaped_format = json_escape_string(rs->format);
+        g_string_append_printf(json_str,
+            "{\"id\":\"%s\",\"file\":\"%s\",\"stream_id\":%d,\"format\":\"%s\",\"start_time\":%ld,\"duration\":%ld}",
+            escaped_id, escaped_file, rs->stream_id, escaped_format, (long)rs->start_time, (long)(time(NULL) - rs->start_time));
+        g_free(escaped_id);
+        g_free(escaped_file);
+        g_free(escaped_format);
+    }
+    pthread_mutex_unlock(&record_lock);
+
+    g_string_append(json_str, "]}");
+
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+    soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+    soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, json_str->str, json_str->len);
+    g_string_free(json_str, TRUE);
+}
+
+
+/**
+ * @brief 完整停止音视频编码（GStreamer框架+IAV底层双层保障）
+ * 功能：1. 停止GStreamer音视频管道 2. 释放框架层资源 3. 兜底释放IAV硬件编码资源
+ * 无参数，直接兼容你的全局管道变量，调用即可生效
+ * @return 0：整体成功，1：部分失败（不影响后续配置更新）
+ */
+int stop_complete_encoding(void) {
+    int result = 0;
+    GstStateChangeReturn gst_ret;
+
+    // ---------------------- 第一步：停止视频编码（核心）----------------------
+    if (video_source_pipeline) {
+        g_print("\nStarting to stop video encoding pipeline...\n");
+
+        // 1. 切换视频管道到NULL状态，停止编码（GStreamer核心操作）
+        gst_ret = gst_element_set_state(video_source_pipeline, GST_STATE_NULL);
+        if (gst_ret != GST_STATE_CHANGE_SUCCESS && gst_ret != GST_STATE_CHANGE_ASYNC) {
+            g_printerr("Failed to change video pipeline state to NULL, encoding may remain residual\n");
+            result = 1;
+        } else {
+            // 2. 等待异步切换完成，确保彻底停止
+            if (gst_ret == GST_STATE_CHANGE_ASYNC) {
+                gst_element_get_state(video_source_pipeline, NULL, NULL, GST_CLOCK_TIME_NONE);
+                g_print("Video pipeline switched to NULL state asynchronously, stopped successfully\n");
+            } else {
+                g_print("Video pipeline switched to NULL state synchronously, stopped successfully\n");
+            }
+        }
+
+        // 3. 释放video_source_element资源
+        if (video_source_element && GST_IS_OBJECT(video_source_element)) {
+            gst_object_unref(video_source_element);
+            video_source_element = NULL;
+            g_print("Video source element resource released successfully\n");
+        }
+
+        // 4. 释放视频管道资源
+        if (GST_IS_OBJECT(video_source_pipeline)) {
+            gst_object_unref(video_source_pipeline);
+            g_print("Video encoding pipeline resource released successfully\n");
+        }
+        video_source_pipeline = NULL;
+
+    }
+
+    // ---------------------- 第二步：停止音频编码（配套）----------------------
+    if (audio_source_pipeline) {
+        g_print("\nStarting to stop audio encoding pipeline...\n");
+
+        // 1. 切换音频管道到NULL状态，停止音频编码
+        gst_ret = gst_element_set_state(audio_source_pipeline, GST_STATE_NULL);
+        if (gst_ret != GST_STATE_CHANGE_SUCCESS && gst_ret != GST_STATE_CHANGE_ASYNC) {
+            g_printerr("Failed to change audio pipeline state to NULL\n");
+            result = 1;
+        } else {
+            // 2. 等待异步切换完成
+            if (gst_ret == GST_STATE_CHANGE_ASYNC) {
+                gst_element_get_state(audio_source_pipeline, NULL, NULL, GST_CLOCK_TIME_NONE);
+                g_print("Audio pipeline switched to NULL state asynchronously, stopped successfully\n");
+            } else {
+                g_print("Audio pipeline switched to NULL state synchronously, stopped successfully\n");
+            }
+        }
+
+        // 3. 释放音频管道资源
+        if (GST_IS_OBJECT(audio_source_pipeline)) {
+            gst_object_unref(audio_source_pipeline);
+            g_print("Audio encoding pipeline resource released successfully\n");
+        }
+        audio_source_pipeline = NULL;
+    }
+
+    // ---------------------- 第三步：执行结果汇总 ----------------------
+    if (result == 0) {
+        g_print("\nAudio and video encoding have been completely stopped, all resources released. You can update configurations and restart encoding\n");
+    } else {
+        g_print("\nPartial failure occurred when stopping audio and video encoding, but core resources have been released. It is recommended to check the pipeline before updating configurations\n");
+    }
+
+    return result;
+}
+
+// Parameters management
+static void params_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)client;
+    (void)user_data;
+
+    // Handle OPTIONS preflight
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    const char *set = NULL;
+    if (query) set = g_hash_table_lookup(query, "set");
+    if (set) {
+        /* Accept multiple key:value settings separated by comma, but support single key:value for simplicity */
+        char key[64]; char valstr[128];
+        if (sscanf(set, "%63[^:]:%127s", key, valstr) == 2) {
+            gboolean need_restart = FALSE;
+            if (strcmp(key, "format") == 0) {
+                g_free(video_format);
+                video_format = g_strdup(valstr);
+                need_restart = TRUE;
+            } else if (strcmp(key, "width") == 0) {
+                video_width = atoi(valstr);
+                need_restart = TRUE;
+            } else if (strcmp(key, "height") == 0) {
+                video_height = atoi(valstr);
+                need_restart = TRUE;
+            } else if (strcmp(key, "stream_id") == 0) {
+                video_stream_id = atoi(valstr);
+                need_restart = TRUE;
+            } else if (strcmp(key, "audio_enabled") == 0) {
+                gboolean new_audio_enabled = (strcmp(valstr, "true") == 0 || strcmp(valstr, "1") == 0);
+                if (audio_enabled != new_audio_enabled) {
+                    audio_enabled = new_audio_enabled;
+                    need_restart = TRUE;
+                }
+            } else if (strcmp(key, "audio_format") == 0) {
+                g_free(audio_format);
+                audio_format = g_strdup(valstr);
+                if (audio_enabled) need_restart = TRUE;
+            } else if (strcmp(key, "fps") == 0) {
+                video_fps = atoi(valstr);
+                if (video_fps <= 0) video_fps = 30;
+                /* fps can be updated dynamically if pipeline exists */
+                need_restart = FALSE;
+            } else if (strcmp(key, "gop") == 0) {
+                video_gop = atoi(valstr);
+                if (video_gop <= 0) video_gop = 30;
+                /* gop can be updated dynamically if pipeline exists */
+                need_restart = FALSE;
+            } else if (strcmp(key, "profile") == 0) {
+                g_free(video_profile);
+                video_profile = g_strdup(valstr);
+                /* profile can be updated dynamically if pipeline exists */
+                need_restart = FALSE;
+            } else if (strcmp(key, "level") == 0) {
+                g_free(video_level);
+                video_level = g_strdup(valstr);
+                /* level can be updated dynamically if pipeline exists */
+                need_restart = FALSE;
+            } else if (strcmp(key, "quality") == 0) {
+                video_quality = atoi(valstr);
+                if (video_quality < 0) video_quality = 0;
+                if (video_quality > 100) video_quality = 100;
+                /* quality can be updated dynamically if pipeline exists */
+                need_restart = FALSE;
+            } else if (strcmp(key, "bitrate") == 0) {
+                video_bitrate = atoi(valstr);
+                /* bitrate can be updated dynamically by updating enc property */
+                need_restart = FALSE;
+            } else {
+                g_print("[DEBUG] params_request: Unknown parameter key '%s'\n", key);
+                add_cors_headers(msg);
+                soup_message_set_status(msg, SOUP_STATUS_BAD_REQUEST);
+                return;
+            }
+
+            /* After changing parameters, apply changes */
+            if (need_restart) {
+                /* Parameters that require pipeline recreation (format, width, height, stream_id) */
+                stop_complete_encoding();
+
+                if (video_source_pipeline) {
+                    if (video_source_element && GST_IS_OBJECT(video_source_element)) {
+                        gst_object_unref(video_source_element);
+                        video_source_element = NULL;
+                    }
+                    gst_element_set_state(video_source_pipeline, GST_STATE_NULL);
+                    if (GST_IS_OBJECT(video_source_pipeline)) {
+                        gst_object_unref(video_source_pipeline);
+                    }
+                    video_source_pipeline = NULL;
+                }
+                if (audio_source_pipeline) {
+                    gst_element_set_state(audio_source_pipeline, GST_STATE_NULL);
+                    if (GST_IS_OBJECT(audio_source_pipeline)) {
+                        gst_object_unref(audio_source_pipeline);
+                    }
+                    audio_source_pipeline = NULL;
+                }
+
+                // if (create_video_source_pipeline() != 0) {
+                //     soup_message_set_status(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR);
+                //     return;
+                // }
+                // if (audio_enabled && create_audio_source_pipeline() != 0) {
+                //     g_printerr("Failed to create audio source pipeline, continuing without audio\n");
+                //     audio_enabled = FALSE;
+                // }
+                // if (start_rtsp_server() != 0) {
+                //     soup_message_set_status(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR);
+                //     return;
+                // }
+                
+                /* Save configuration to file after successful parameter update */
+                save_encoding_config_to_file();
+            } else {
+                /* Parameters that can be updated dynamically (bitrate, fps, gop, profile, level, quality) */
+                /* Try to update encoding parameters dynamically using g_object_set */
+                if (update_video_encoding_params(key,valstr) == 0) {
+                    g_print("[INFO] Encoding parameters updated dynamically without pipeline restart\n");
+                    /* Save configuration to file after successful parameter update */
+                    save_encoding_config_to_file();
+                } else {
+                    /* Fallback: if dynamic update fails, recreate pipeline */
+                    g_print("[WARNING] Dynamic update failed, recreating pipeline\n");
+                    if (video_source_pipeline) {
+                        if (video_source_element && GST_IS_OBJECT(video_source_element)) {
+                            gst_object_unref(video_source_element);
+                            video_source_element = NULL;
+                        }
+                        gst_element_set_state(video_source_pipeline, GST_STATE_NULL);
+                        if (GST_IS_OBJECT(video_source_pipeline)) {
+                            gst_object_unref(video_source_pipeline);
+                        }
+                        video_source_pipeline = NULL;
+                    }
+                    
+                    if (create_video_source_pipeline() != 0) {
+                        soup_message_set_status(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR);
+                        return;
+                    }
+                    if (start_rtsp_server() != 0) {
+                        soup_message_set_status(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR);
+                        return;
+                    }
+                    
+                    /* Save configuration to file after successful parameter update */
+                    save_encoding_config_to_file();
+                }
+            }
+
+            soup_message_set_status(msg, SOUP_STATUS_OK);
+            return;
+        }
+        soup_message_set_status(msg, SOUP_STATUS_BAD_REQUEST);
+        return;
+    }
+
+    /* build JSON response with current params */
+    GString *json_str = g_string_new("{");
+    g_string_append_printf(json_str, "\"format\":\"%s\"", video_format ? video_format : "h264");
+    g_string_append_printf(json_str, ",\"width\":%d", video_width);
+    g_string_append_printf(json_str, ",\"height\":%d", video_height);
+    g_string_append_printf(json_str, ",\"bitrate\":%d", video_bitrate);
+    g_string_append_printf(json_str, ",\"stream_id\":%d", video_stream_id);
+    g_string_append_printf(json_str, ",\"fps\":%d", video_fps);
+    g_string_append_printf(json_str, ",\"gop\":%d", video_gop);
+    if (video_profile) {
+        gchar *escaped = json_escape_string(video_profile);
+        g_string_append_printf(json_str, ",\"profile\":\"%s\"", escaped);
+        g_free(escaped);
+    }
+    if (video_level) {
+        gchar *escaped = json_escape_string(video_level);
+        g_string_append_printf(json_str, ",\"level\":\"%s\"", escaped);
+        g_free(escaped);
+    }
+    g_string_append_printf(json_str, ",\"quality\":%d", video_quality);
+    g_string_append_printf(json_str, ",\"audio_enabled\":%s", audio_enabled ? "true" : "false");
+    if (audio_format) {
+        gchar *escaped = json_escape_string(audio_format);
+        g_string_append_printf(json_str, ",\"audio_format\":\"%s\"", escaped);
+        g_free(escaped);
+    } else {
+        g_string_append(json_str, ",\"audio_format\":\"opus\"");
+    }
+    g_string_append(json_str, "}");
+    
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+    soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+    soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, json_str->str, json_str->len);
+    g_string_free(json_str, TRUE);
+}
+
+// Audio enable/disable request
+static void audio_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    const char *action = NULL;
+    if (query) action = g_hash_table_lookup(query, "action");
+
+    if (!action) {
+        // Return current audio status
+        gchar *json = g_strdup_printf("{\"audio_enabled\": %s, \"audio_format\": \"%s\"}",
+            audio_enabled ? "true" : "false", audio_format ? audio_format : "opus");
+        soup_message_set_status(msg, SOUP_STATUS_OK);
+        soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, json, strlen(json));
+        g_free(json);
+        return;
+    }
+
+    gboolean new_audio_enabled = audio_enabled;
+    if (strcmp(action, "enable") == 0) {
+        new_audio_enabled = TRUE;
+    } else if (strcmp(action, "disable") == 0) {
+        new_audio_enabled = FALSE;
+    } else {
+        soup_message_set_status(msg, SOUP_STATUS_BAD_REQUEST);
+        return;
+    }
+
+    if (audio_enabled == new_audio_enabled) {
+        gchar *json = g_strdup_printf("{\"audio_enabled\": %s, \"message\": \"already %s\"}",
+            audio_enabled ? "true" : "false", audio_enabled ? "enabled" : "disabled");
+        soup_message_set_status(msg, SOUP_STATUS_OK);
+        soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, json, strlen(json));
+        g_free(json);
+        return;
+    }
+
+    audio_enabled = new_audio_enabled;
+
+    // Restart pipelines
+    if (video_source_pipeline) {
+        gst_element_set_state(video_source_pipeline, GST_STATE_NULL);
+        gst_object_unref(video_source_pipeline);
+        video_source_pipeline = NULL;
+    }
+    if (audio_source_pipeline) {
+        gst_element_set_state(audio_source_pipeline, GST_STATE_NULL);
+        gst_object_unref(audio_source_pipeline);
+        audio_source_pipeline = NULL;
+    }
+
+    if (create_video_source_pipeline() != 0) {
+        soup_message_set_status(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR);
+        return;
+    }
+    if (audio_enabled && create_audio_source_pipeline() != 0) {
+        g_printerr("Failed to create audio source pipeline\n");
+        audio_enabled = FALSE;
+        soup_message_set_status(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR);
+        return;
+    }
+    if (start_rtsp_server() != 0) {
+        soup_message_set_status(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR);
+        return;
+    }
+
+    gchar *json = g_strdup_printf("{\"audio_enabled\": %s, \"message\": \"audio %s\"}",
+        audio_enabled ? "true" : "false", audio_enabled ? "enabled" : "disabled");
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+    soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+    soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, json, strlen(json));
+    g_free(json);
+}
+
+// VOD: Add file to VOD RTSP server
+static void vod_add_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    g_print("[DEBUG] VOD add request: vod_rtsp_ctx = %p\n", vod_rtsp_ctx);
+
+    const char *file = NULL;
+    const char *mount = NULL;
+    const char *video_format_param = NULL;
+    const char *audio_format_param = NULL;
+    const char *auto_detect_str = NULL;
+    
+    if (query) {
+        file = g_hash_table_lookup(query, "file");
+        mount = g_hash_table_lookup(query, "mount");
+        video_format_param = g_hash_table_lookup(query, "video_format");
+        audio_format_param = g_hash_table_lookup(query, "audio_format");
+        auto_detect_str = g_hash_table_lookup(query, "auto_detect");
+        g_print("[DEBUG] VOD add request: file=%s, mount=%s, video_format=%s, audio_format=%s\n",
+            file ? file : "NULL",
+            mount ? mount : "NULL",
+            video_format_param ? video_format_param : "NULL",
+            audio_format_param ? audio_format_param : "NULL");
+    }
+
+    if (!file) {
+        g_print("[ERROR] VOD add request: Missing 'file' parameter\n");
+        soup_message_set_status(msg, SOUP_STATUS_BAD_REQUEST);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, "Missing 'file' parameter", 24);
+        return;
+    }
+    
+    // Check if file exists and is readable
+    struct stat st;
+    if (stat(file, &st) != 0) {
+        g_printerr("File does not exist or cannot be accessed: %s\n", file);
+        soup_message_set_status(msg, SOUP_STATUS_NOT_FOUND);
+        gchar *error_msg = g_strdup_printf("File not found: %s", file);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, error_msg, strlen(error_msg));
+        g_free(error_msg);
+        return;
+    }
+    
+    if (!S_ISREG(st.st_mode)) {
+        g_printerr("Path is not a regular file: %s\n", file);
+        soup_message_set_status(msg, SOUP_STATUS_BAD_REQUEST);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, "Path is not a regular file", 26);
+        return;
+    }
+
+    if (!vod_rtsp_ctx) {
+        g_print("[DEBUG] VOD add: vod_rtsp_ctx is NULL, creating new VOD RTSP server on port %u\n", vod_rtsp_port);
+        pipeline_vod_rtsp_params_t params = {0};
+        gchar *port_str = g_strdup_printf("%u", vod_rtsp_port);
+        params.rtsp_port = port_str;
+        params.param_argc = 0;
+        params.param_argv = NULL;
+        g_print("[DEBUG] VOD add: calling create_gst_pipeline_vod_rtsp with port=%s\n", port_str);
+        vod_rtsp_ctx = create_gst_pipeline_vod_rtsp(&params);
+        if (!vod_rtsp_ctx) {
+            g_free(port_str);
+            g_printerr("[ERROR] Failed to create VOD RTSP server context\n");
+            soup_message_set_status(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR);
+            soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, "Failed to create VOD RTSP server (port may be in use)", 54);
+            return;
+        }
+        g_print("[DEBUG] VOD add: created vod_rtsp_ctx = %p\n", vod_rtsp_ctx);
+        // Note: port_str is owned by the library after create_gst_pipeline_vod_rtsp succeeds
+        g_print("[DEBUG] VOD add: calling run_gst_pipeline_vod_rtsp\n");
+        int run_ret = run_gst_pipeline_vod_rtsp(vod_rtsp_ctx);
+        if (run_ret != 0) {
+            g_printerr("[ERROR] Failed to run VOD RTSP server (port %u may be in use), return code: %d\n", vod_rtsp_port, run_ret);
+            destroy_gst_pipeline_vod_rtsp(vod_rtsp_ctx);
+            vod_rtsp_ctx = NULL;
+            soup_message_set_status(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR);
+            soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, "Failed to start VOD RTSP server (port conflict)", 43);
+            return;
+        }
+        g_print("[DEBUG] VOD RTSP server started successfully on port %u, vod_rtsp_ctx = %p\n", vod_rtsp_port, vod_rtsp_ctx);
+    } else {
+        g_print("[DEBUG] VOD add: vod_rtsp_ctx already exists: %p\n", vod_rtsp_ctx);
+    }
+
+    vod_rtsp_file_config_t file_config = {0};
+    file_config.file_path = file;
+    
+    // Generate mount point: use provided mount or generate from filename
+    if (mount) {
+        file_config.mount_point = mount;
+    } else {
+        // Extract filename without path and extension, sanitize for mount point
+        const char *filename = g_path_get_basename(file);
+        gchar *mount_name = g_strdup(filename);
+        // Remove extension
+        gchar *dot = strrchr(mount_name, '.');
+        if (dot) *dot = '\0';
+        // Replace invalid characters with underscore, ensure it starts with /
+        gchar *sanitized = g_strdup_printf("/vod_%s", mount_name);
+        // Replace any remaining invalid chars
+        for (gchar *p = sanitized; *p; p++) {
+            if (*p != '/' && *p != '_' && *p != '-' && 
+                !((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || 
+                  (*p >= '0' && *p <= '9'))) {
+                *p = '_';
+            }
+        }
+        file_config.mount_point = sanitized;
+        g_free(mount_name);
+    }
+    
+    // Determine format detection mode
+    // If video_format is provided, use manual format specification
+    // Otherwise, try auto-detection first, but fallback to manual if it fails
+    gboolean use_manual_format = (video_format_param != NULL && strlen(video_format_param) > 0);
+    
+    if (use_manual_format) {
+        // Manual format specification
+        file_config.auto_detect_format = 1;
+        file_config.video_format = video_format_param;
+        file_config.audio_format = audio_format_param;  // Can be NULL
+        g_print("[DEBUG] Using manual format specification: video=%s, audio=%s\n",
+            video_format_param, audio_format_param ? audio_format_param : "none");
+    } else if (auto_detect_str && (strcmp(auto_detect_str, "true") == 0 || strcmp(auto_detect_str, "1") == 0)) {
+        // Explicit auto-detection
+        file_config.auto_detect_format = 0;
+        file_config.video_format = NULL;
+        file_config.audio_format = NULL;
+        g_print("[DEBUG] Using auto format detection\n");
+    } else {
+        // Default: try auto-detection, but we'll handle timeout gracefully
+        // For now, default to manual with h264 (most common format)
+        file_config.auto_detect_format = 1;
+        file_config.video_format = "h264";  // Default to h264
+        file_config.audio_format = NULL;    // No audio by default
+        g_print("[DEBUG] Using default format (h264) to avoid detection timeout\n");
+    }
+
+    g_print("[DEBUG] VOD add: calling add_file_to_vod_rtsp with file=%s, mount=%s, video_format=%s, audio_format=%s\n",
+        file_config.file_path, file_config.mount_point,
+        file_config.video_format ? file_config.video_format : "NULL",
+        file_config.audio_format ? file_config.audio_format : "NULL");
+    int ret = add_file_to_vod_rtsp(vod_rtsp_ctx, &file_config);
+    g_print("[DEBUG] VOD add: add_file_to_vod_rtsp returned %d\n", ret);
+    gboolean mount_allocated = (mount == NULL);  // Track if we allocated mount_point
+    
+    if (ret == 0) {
+        gchar *rtsp_url = g_strdup_printf("rtsp://127.0.0.1:%u%s", vod_rtsp_port, file_config.mount_point);
+        gchar *json = g_strdup_printf("{\"file\": \"%s\", \"mount\": \"%s\", \"rtsp_url\": \"%s\"}", 
+            file, file_config.mount_point, rtsp_url);
+        g_print("[DEBUG] Added file to VOD RTSP: %s -> %s (RTSP: %s)\n", file, file_config.mount_point, rtsp_url);
+        g_print("[DEBUG] VOD add: vod_rtsp_ctx after add = %p\n", vod_rtsp_ctx);
+        soup_message_set_status(msg, SOUP_STATUS_OK);
+        soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, json, strlen(json));
+        g_free(json);
+        g_free(rtsp_url);
+    } else {
+        soup_message_set_status(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR);
+        g_printerr("[ERROR] Failed to add file to VOD RTSP: %s (error code: %d)\n", file, ret);
+        g_print("[DEBUG] VOD add: vod_rtsp_ctx after failed add = %p\n", vod_rtsp_ctx);
+        
+        // Provide more detailed error message
+        gchar *error_msg = NULL;
+        if (ret == -1) {
+            error_msg = g_strdup_printf("Format detection failed or timeout. Try specifying video_format parameter (e.g., video_format=h264). File: %s", file);
+        } else {
+            error_msg = g_strdup_printf("Failed to add file to VOD RTSP (error code: %d). File: %s", ret, file);
+        }
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, error_msg, strlen(error_msg));
+        g_free(error_msg);
+    }
+
+    // Free mount_point only if we allocated it (when mount was NULL)
+    if (mount_allocated && file_config.mount_point) {
+        g_free((gchar*)file_config.mount_point);
+    }
+}
+
+// VOD: Remove file from VOD RTSP server
+static void vod_remove_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    const char *mount = NULL;
+    if (query) mount = g_hash_table_lookup(query, "mount");
+
+    if (!mount || !vod_rtsp_ctx) {
+        soup_message_set_status(msg, SOUP_STATUS_BAD_REQUEST);
+        return;
+    }
+
+    // Get file path before removing from RTSP server
+    gchar *file_path = NULL;
+    int count = get_vod_rtsp_stream_count(vod_rtsp_ctx);
+    for (int i = 0; i < count; i++) {
+        vod_rtsp_stream_info_t info;
+        if (get_vod_rtsp_stream_info(vod_rtsp_ctx, i, &info) == 0) {
+            if (strcmp(info.mount_point, mount) == 0) {
+                file_path = g_strdup(info.file_path);
+                free_vod_rtsp_stream_info(&info);
+                break;
+            }
+            free_vod_rtsp_stream_info(&info);
+        }
+    }
+
+    int ret = remove_file_from_vod_rtsp(vod_rtsp_ctx, mount);
+    if (ret == 0) {
+        // Optionally delete the file from filesystem
+        const char *delete_file = NULL;
+        if (query) delete_file = g_hash_table_lookup(query, "delete");
+        if (delete_file && (strcmp(delete_file, "true") == 0 || strcmp(delete_file, "1") == 0)) {
+            if (file_path && unlink(file_path) == 0) {
+                g_print("Deleted VOD file: %s\n", file_path);
+            }
+        }
+        gchar *json = g_strdup_printf("{\"mount\": \"%s\", \"file\": \"%s\", \"removed\": true}",
+            mount, file_path ? file_path : "unknown");
+        soup_message_set_status(msg, SOUP_STATUS_OK);
+        soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, json, strlen(json));
+        g_free(json);
+    } else {
+        soup_message_set_status(msg, SOUP_STATUS_NOT_FOUND);
+    }
+    g_free(file_path);
+}
+
+// VOD: Download file
+static void vod_download_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    const char *mount = NULL;
+    if (query) mount = g_hash_table_lookup(query, "mount");
+
+    if (!mount || !vod_rtsp_ctx) {
+        soup_message_set_status(msg, SOUP_STATUS_BAD_REQUEST);
+        return;
+    }
+
+    // Find file path by mount point
+    gchar *file_path = NULL;
+    int count = get_vod_rtsp_stream_count(vod_rtsp_ctx);
+    for (int i = 0; i < count; i++) {
+        vod_rtsp_stream_info_t info;
+        if (get_vod_rtsp_stream_info(vod_rtsp_ctx, i, &info) == 0) {
+            if (strcmp(info.mount_point, mount) == 0) {
+                file_path = g_strdup(info.file_path);
+                free_vod_rtsp_stream_info(&info);
+                break;
+            }
+            free_vod_rtsp_stream_info(&info);
+        }
+    }
+
+    if (!file_path) {
+        soup_message_set_status(msg, SOUP_STATUS_NOT_FOUND);
+        return;
+    }
+
+    // Check if file exists
+    struct stat st;
+    if (stat(file_path, &st) == 0 && S_ISREG(st.st_mode)) {
+        GError *err = NULL;
+        GByteArray *data = g_byte_array_new();
+        GFile *f = g_file_new_for_path(file_path);
+        GFileInputStream *stream = g_file_read(f, NULL, &err);
+        if (stream && !err) {
+            GInputStream *is = G_INPUT_STREAM(stream);
+            char buf[4096];
+            gssize r;
+            while ((r = g_input_stream_read(is, buf, sizeof(buf), NULL, &err)) > 0) {
+                g_byte_array_append(data, (guint8*)buf, r);
+            }
+            soup_message_set_status(msg, SOUP_STATUS_OK);
+            soup_message_headers_set_content_type(msg->response_headers, "video/mp4", NULL);
+            soup_message_headers_set_content_length(msg->response_headers, data->len);
+            {
+                gchar *filename = g_path_get_basename(file_path);
+                gchar *disposition = g_strdup_printf("attachment; filename=\"%s\"", filename);
+                soup_message_headers_replace(msg->response_headers, "Content-Disposition", disposition);
+                g_free(disposition);
+                g_free(filename);
+            }
+            soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, data->data, data->len);
+        } else {
+            soup_message_set_status(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR);
+        }
+        if (stream) g_object_unref(stream);
+        if (f) g_object_unref(f);
+        g_byte_array_free(data, TRUE);
+    } else {
+        soup_message_set_status(msg, SOUP_STATUS_NOT_FOUND);
+    }
+    g_free(file_path);
+}
+
+// VOD: List all VOD streams
+static void vod_list_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)query;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    GString *json_str = g_string_new("{\"streams\":[");
+    gboolean first = TRUE;
+
+    g_print("[DEBUG] VOD list request: vod_rtsp_ctx = %p\n", vod_rtsp_ctx);
+    
+    if (!vod_rtsp_ctx) {
+        g_print("[WARNING] VOD list request: vod_rtsp_ctx is NULL. This means no VOD RTSP server has been created yet.\n");
+        g_print("[WARNING] VOD list request: You need to add at least one VOD file using /vod/add before listing streams.\n");
+    }
+    
+    if (vod_rtsp_ctx) {
+        int count = get_vod_rtsp_stream_count(vod_rtsp_ctx);
+        g_print("[DEBUG] VOD list request: found %d active streams\n", count);
+        
+        if (count > 0) {
+            for (int i = 0; i < count; i++) {
+                vod_rtsp_stream_info_t info;
+                g_print("[DEBUG] VOD list: getting stream info for index %d\n", i);
+                if (get_vod_rtsp_stream_info(vod_rtsp_ctx, i, &info) == 0) {
+                    g_print("[DEBUG] VOD list: stream %d - mount=%s, file=%s, video=%s, audio=%s\n",
+                        i, info.mount_point ? info.mount_point : "NULL",
+                        info.file_path ? info.file_path : "NULL",
+                        info.video_format ? info.video_format : "NULL",
+                        info.audio_format ? info.audio_format : "NULL");
+                    
+                    // Check if file still exists
+                    struct stat st;
+                    gboolean file_exists = (stat(info.file_path, &st) == 0 && S_ISREG(st.st_mode));
+                    if (!file_exists) {
+                        g_print("[WARNING] VOD stream file does not exist: %s (mount: %s)\n", 
+                            info.file_path, info.mount_point);
+                    }
+                    
+                    if (!first) g_string_append(json_str, ",");
+                    first = FALSE;
+                    gchar *escaped_mount = json_escape_string(info.mount_point);
+                    gchar *escaped_file = json_escape_string(info.file_path);
+                    const char *vf = info.video_format ? info.video_format : "auto";
+                    const char *af = info.audio_format ? info.audio_format : "none";
+                    gchar *escaped_vf = json_escape_string(vf);
+                    gchar *escaped_af = json_escape_string(af);
+                    // Include RTSP URL in response
+                    gchar *rtsp_url = g_strdup_printf("rtsp://127.0.0.1:%u%s", vod_rtsp_port, info.mount_point);
+                    gchar *escaped_rtsp_url = json_escape_string(rtsp_url);
+                    g_string_append_printf(json_str,
+                        "{\"mount\":\"%s\",\"file\":\"%s\",\"video_format\":\"%s\",\"audio_format\":\"%s\",\"rtsp_url\":\"%s\",\"file_exists\":%s}",
+                        escaped_mount, escaped_file, escaped_vf, escaped_af, escaped_rtsp_url, file_exists ? "true" : "false");
+                    g_free(escaped_rtsp_url);
+                    g_free(rtsp_url);
+                    g_free(escaped_mount);
+                    g_free(escaped_file);
+                    g_free(escaped_vf);
+                    g_free(escaped_af);
+                    free_vod_rtsp_stream_info(&info);
+                } else {
+                    g_print("[WARNING] VOD list: failed to get stream info for index %d\n", i);
+                }
+            }
+        } else {
+            g_print("[DEBUG] VOD list request: no active streams (count = 0)\n");
+        }
+    } else {
+        g_print("[DEBUG] VOD list request: vod_rtsp_ctx is NULL\n");
+    }
+
+    g_string_append(json_str, "]}");
+    
+    g_print("[DEBUG] VOD list response JSON: %s\n", json_str->str);
+
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+    soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+    soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, json_str->str, json_str->len);
+    g_string_free(json_str, TRUE);
+}
+
+// RTMP: Start RTMP streaming
+static void rtmp_start_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    const char *rtmp_url = NULL;
+    const char *stream_id_str = NULL;
+    const char *audio_str = NULL;
+    const char *video_format_str = NULL;
+    const char *audio_format_str = NULL;
+    gchar *id = NULL;
+
+    if (query) {
+        rtmp_url = g_hash_table_lookup(query, "url");
+        stream_id_str = g_hash_table_lookup(query, "stream_id");
+        audio_str = g_hash_table_lookup(query, "audio");
+        video_format_str = g_hash_table_lookup(query, "video_format");
+        audio_format_str = g_hash_table_lookup(query, "audio_format");
+        const char *id_str = g_hash_table_lookup(query, "id");
+        if (id_str) id = g_strdup(id_str);
+    }
+
+    if (!rtmp_url) {
+        soup_message_set_status(msg, SOUP_STATUS_BAD_REQUEST);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, "Missing 'url' parameter", 22);
+        g_free(id);
+        return;
+    }
+
+    gint video_stream_id = stream_id_str ? atoi(stream_id_str) : video_stream_id;
+    gboolean audio_enabled = audio_str ? (strcmp(audio_str, "true") == 0 || strcmp(audio_str, "1") == 0) : FALSE;
+    const char *vf = video_format_str ? video_format_str : (video_format ? video_format : "h264");
+    const char *af = audio_format_str ? audio_format_str : (audio_format ? audio_format : "opus");
+
+    pthread_mutex_lock(&rtmp_lock);
+    if (!id) {
+        id = g_strdup_printf("rtmp_%d", ++rtmp_counter);
+    }
+
+    // Check if ID already exists
+    if (g_hash_table_lookup(rtmp_streams, id)) {
+        soup_message_set_status(msg, SOUP_STATUS_CONFLICT);
+        g_free(id);
+        pthread_mutex_unlock(&rtmp_lock);
+        return;
+    }
+
+    rtmp_stream_t *rs = g_new0(rtmp_stream_t, 1);
+    rs->id = g_strdup(id);
+    rs->rtmp_url = g_strdup(rtmp_url);
+    rs->video_stream_id = video_stream_id;
+    rs->audio_enabled = audio_enabled;
+    rs->video_format = g_strdup(vf);
+    rs->audio_format = g_strdup(af);
+    rs->start_time = time(NULL);
+
+    // Build RTMP push pipeline
+    // For RTMP, we need to use flvmux to combine video and audio
+    const char *video_parser = get_video_parser(vf);
+    const char *audio_parser = get_audio_parser(af, audio_encoder);
+    const char *encoder = audio_encoder ? audio_encoder : "opusenc";
+    gchar *enc = build_enc_string(video_stream_id, vf, video_width, video_height, video_bitrate);
+    gchar *pipeline_desc = NULL;
+
+    if (audio_enabled) {
+        // Video + Audio RTMP stream
+        // Create video source using amba_venccap2 for the specified stream_id
+        if (strcmp(video_parser, "identity") == 0) {
+            pipeline_desc = g_strdup_printf(
+                "amba_venccap2 stream-id=%d enc=%s ! queue ! "
+                "flvmux name=mux streamable=true "
+                "%s ! queue ! %s ! %s ! mux.audio "
+                "mux. ! rtmpsink location=%s",
+                video_stream_id, enc, audio_source_element, encoder, audio_parser, rtmp_url);
+        } else {
+            pipeline_desc = g_strdup_printf(
+                "amba_venccap2 stream-id=%d enc=%s ! queue ! %s ! "
+                "flvmux name=mux streamable=true "
+                "%s ! queue ! %s ! %s ! mux.audio "
+                "mux. ! rtmpsink location=%s",
+                video_stream_id, enc, video_parser,
+                audio_source_element, encoder, audio_parser, rtmp_url);
+        }
+    } else {
+        // Video only RTMP stream
+        if (strcmp(video_parser, "identity") == 0) {
+            pipeline_desc = g_strdup_printf(
+                "amba_venccap2 stream-id=%d enc=%s ! queue ! "
+                "flvmux streamable=true ! rtmpsink location=%s",
+                video_stream_id, enc, rtmp_url);
+        } else {
+            pipeline_desc = g_strdup_printf(
+                "amba_venccap2 stream-id=%d enc=%s ! queue ! %s ! "
+                "flvmux streamable=true ! rtmpsink location=%s",
+                video_stream_id, enc, video_parser, rtmp_url);
+        }
+    }
+    g_free(enc);
+
+    rs->pipeline = gst_parse_launch(pipeline_desc, NULL);
+    g_free(pipeline_desc);
+
+    if (!rs->pipeline) {
+        free_rtmp_stream(rs);
+        g_free(id);
+        pthread_mutex_unlock(&rtmp_lock);
+        soup_message_set_status(msg, SOUP_STATUS_INTERNAL_SERVER_ERROR);
+        return;
+    }
+
+    GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(rs->pipeline));
+    gst_bus_add_signal_watch(bus);
+    g_signal_connect(bus, "message", G_CALLBACK(on_bus_message), rs->pipeline);
+    g_object_unref(bus);
+
+    gst_element_set_state(rs->pipeline, GST_STATE_PLAYING);
+    g_hash_table_insert(rtmp_streams, g_strdup(id), rs);
+    pthread_mutex_unlock(&rtmp_lock);
+
+    // Return JSON with streaming ID
+    gchar *json = g_strdup_printf("{\"id\": \"%s\", \"url\": \"%s\", \"video_stream_id\": %d, \"audio_enabled\": %s, \"video_format\": \"%s\", \"audio_format\": \"%s\"}",
+        id, rtmp_url, video_stream_id, audio_enabled ? "true" : "false", vf, af);
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+    soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+    soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, json, strlen(json));
+    g_free(json);
+    g_free(id);
+}
+
+// RTMP: Stop RTMP streaming
+static void rtmp_stop_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    const char *id = NULL;
+    if (query) id = g_hash_table_lookup(query, "id");
+
+    if (!id) {
+        g_print("[DEBUG] rtmp_stop_request: Missing 'id' parameter\n");
+        add_cors_headers(msg);
+        soup_message_set_status(msg, SOUP_STATUS_BAD_REQUEST);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, "Missing 'id' parameter", 22);
+        return;
+    }
+
+    pthread_mutex_lock(&rtmp_lock);
+    rtmp_stream_t *rs = g_hash_table_lookup(rtmp_streams, id);
+    if (!rs) {
+        g_print("[DEBUG] rtmp_stop_request: Stream ID '%s' not found\n", id);
+        add_cors_headers(msg);
+        soup_message_set_status(msg, SOUP_STATUS_NOT_FOUND);
+        pthread_mutex_unlock(&rtmp_lock);
+        return;
+    }
+
+    gchar *rtmp_url = g_strdup(rs->rtmp_url);
+    g_hash_table_remove(rtmp_streams, id);
+    pthread_mutex_unlock(&rtmp_lock);
+
+    gchar *json = g_strdup_printf("{\"id\": \"%s\", \"url\": \"%s\", \"stopped\": true}", id, rtmp_url);
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+    soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+    soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, json, strlen(json));
+    g_free(json);
+    g_free(rtmp_url);
+}
+
+// RTMP: List all RTMP streams
+static void rtmp_list_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)query;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    GString *json_str = g_string_new("{\"streams\":[");
+    gboolean first = TRUE;
+
+    pthread_mutex_lock(&rtmp_lock);
+    GHashTableIter iter;
+    gpointer key, value;
+    g_hash_table_iter_init(&iter, rtmp_streams);
+    while (g_hash_table_iter_next(&iter, &key, &value)) {
+        rtmp_stream_t *rs = (rtmp_stream_t *)value;
+        if (!first) g_string_append(json_str, ",");
+        first = FALSE;
+        gchar *escaped_id = json_escape_string(rs->id);
+        gchar *escaped_url = json_escape_string(rs->rtmp_url);
+        gchar *escaped_vf = json_escape_string(rs->video_format);
+        gchar *escaped_af = json_escape_string(rs->audio_format);
+        g_string_append_printf(json_str,
+            "{\"id\":\"%s\",\"url\":\"%s\",\"video_stream_id\":%d,\"audio_enabled\":%s,\"video_format\":\"%s\",\"audio_format\":\"%s\",\"start_time\":%ld,\"duration\":%ld}",
+            escaped_id, escaped_url, rs->video_stream_id, rs->audio_enabled ? "true" : "false",
+            escaped_vf, escaped_af, (long)rs->start_time, (long)(time(NULL) - rs->start_time));
+        g_free(escaped_id);
+        g_free(escaped_url);
+        g_free(escaped_vf);
+        g_free(escaped_af);
+    }
+    pthread_mutex_unlock(&rtmp_lock);
+
+    g_string_append(json_str, "]}");
+
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+    soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+    soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, json_str->str, json_str->len);
+    g_string_free(json_str, TRUE);
+}
+
+// Forward declaration
+static gchar* tcp_client_request_to_host(const gchar* request_json, const gchar* host, guint port);
+
+// TCP client to communicate with ISP service
+static gchar* tcp_client_request(const gchar* request_json)
+{
+    return tcp_client_request_to_host(request_json, isp_service_host, isp_service_port);
+}
+
+// Generic TCP client to communicate with any TCP server
+static gchar* tcp_client_request_to_host(const gchar* request_json, const gchar* host, guint port)
+{
+    int sockfd;
+    struct sockaddr_in serv_addr;
+    char buffer[8192] = {0};
+    int n;
+
+    // Create socket
+    if ((sockfd = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
+        g_printerr("[ERROR] TCP socket creation failed: %s\n", strerror(errno));
+        return NULL;
+    }
+
+    memset(&serv_addr, 0, sizeof(serv_addr));
+    serv_addr.sin_family = AF_INET;
+    serv_addr.sin_port = htons(port);
+
+    // Convert IP address
+    if (inet_pton(AF_INET, host, &serv_addr.sin_addr) <= 0) {
+        g_printerr("[ERROR] Invalid address/Address not supported: %s\n", host);
+        close(sockfd);
+        return NULL;
+    }
+
+    // Connect to server
+    if (connect(sockfd, (struct sockaddr*)&serv_addr, sizeof(serv_addr)) < 0) {
+        g_printerr("[ERROR] TCP connection failed to %s:%u: %s\n", host, port, strerror(errno));
+        close(sockfd);
+        return NULL;
+    }
+
+    // Send request
+    n = send(sockfd, request_json, strlen(request_json), 0);
+    if (n < 0) {
+        g_printerr("[ERROR] TCP send failed: %s\n", strerror(errno));
+        close(sockfd);
+        return NULL;
+    }
+
+    // Receive response (may need multiple recv calls for large responses)
+    GString *response_str = g_string_new(NULL);
+    while ((n = recv(sockfd, buffer, sizeof(buffer) - 1, 0)) > 0) {
+        buffer[n] = '\0';
+        g_string_append(response_str, buffer);
+        // Check if we received complete JSON (simple check)
+        if (n < (int)sizeof(buffer) - 1) {
+            break;  // Likely complete response
+        }
+    }
+    
+    if (n < 0) {
+        g_printerr("[ERROR] TCP recv failed: %s\n", strerror(errno));
+        g_string_free(response_str, TRUE);
+        close(sockfd);
+        return NULL;
+    }
+
+    close(sockfd);
+    
+    gchar *result = g_string_free(response_str, FALSE);
+    return result;
+}
+
+// ISP parameters: Get ISP settings
+static void isp_get_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)query;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    // Default channel ID (can be made configurable)
+    u8 channel_id = 0;
+    const char *channel_str = NULL;
+    if (query) channel_str = g_hash_table_lookup(query, "channel");
+    if (channel_str) channel_id = (u8)atoi(channel_str);
+
+    g_print("[DEBUG] ISP get: channel_id=%d, connecting to TCP server %s:%d\n", channel_id, isp_service_host, isp_service_port);
+
+    // Build request JSON
+    gchar *request_json = g_strdup_printf("{\"action\":\"get\",\"channel\":%d}", channel_id);
+
+    // Send TCP request to ISP service
+    gchar *response_json = tcp_client_request(request_json);
+    g_free(request_json);
+
+    if (!response_json) {
+        gchar *error_json = g_strdup_printf("{\"error\":\"Failed to connect to ISP service at %s:%d. Make sure iv_aaa_service is running with -t option.\",\"channel_count\":0}", 
+            isp_service_host, isp_service_port);
+        soup_message_set_status(msg, SOUP_STATUS_SERVICE_UNAVAILABLE);
+        soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, error_json, strlen(error_json));
+        g_free(error_json);
+        return;
+    }
+
+    g_print("[DEBUG] ISP get response: %s\n", response_json);
+
+    // Return response from TCP server
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+    soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+    soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, response_json, strlen(response_json));
+    g_free(response_json);
+}
+
+// ISP parameters: Set ISP settings
+static void isp_set_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    if (!query) {
+        soup_message_set_status(msg, SOUP_STATUS_BAD_REQUEST);
+        return;
+    }
+
+    // Default channel ID
+    u8 channel_id = 0;
+    const char *channel_str = g_hash_table_lookup(query, "channel");
+    if (channel_str) channel_id = (u8)atoi(channel_str);
+
+    g_print("[DEBUG] ISP set: channel_id=%d, connecting to TCP server %s:%d\n", channel_id, isp_service_host, isp_service_port);
+
+    // Build request JSON with all parameters from query
+    GString *request_json = g_string_new("{");
+    g_string_append_printf(request_json, "\"action\":\"set\",\"channel\":%d", channel_id);
+
+    // Add all parameters from query to request JSON
+    const char *sharpening_str = g_hash_table_lookup(query, "sharpening");
+    if (sharpening_str) {
+        g_string_append_printf(request_json, ",\"sharpening\":%s", sharpening_str);
+    }
+    const char *contrast_str = g_hash_table_lookup(query, "contrast");
+    if (contrast_str) {
+        g_string_append_printf(request_json, ",\"contrast\":%s", contrast_str);
+    }
+    const char *hue_str = g_hash_table_lookup(query, "hue");
+    if (hue_str) {
+        g_string_append_printf(request_json, ",\"hue\":%s", hue_str);
+    }
+    const char *saturation_str = g_hash_table_lookup(query, "saturation");
+    if (saturation_str) {
+        g_string_append_printf(request_json, ",\"saturation\":%s", saturation_str);
+    }
+    const char *brightness_str = g_hash_table_lookup(query, "brightness");
+    if (brightness_str) {
+        g_string_append_printf(request_json, ",\"brightness\":%s", brightness_str);
+    }
+    const char *ae_enabled_str = g_hash_table_lookup(query, "ae_enabled");
+    if (ae_enabled_str) {
+        g_string_append_printf(request_json, ",\"ae_enabled\":%s", 
+            (strcmp(ae_enabled_str, "true") == 0 || strcmp(ae_enabled_str, "1") == 0) ? "true" : "false");
+    }
+    const char *ae_target_ratio_str = g_hash_table_lookup(query, "ae_target_ratio");
+    if (ae_target_ratio_str) {
+        g_string_append_printf(request_json, ",\"ae_target_ratio\":%s", ae_target_ratio_str);
+    }
+    const char *awb_enabled_str = g_hash_table_lookup(query, "awb_enabled");
+    if (awb_enabled_str) {
+        g_string_append_printf(request_json, ",\"awb_enabled\":%s", 
+            (strcmp(awb_enabled_str, "true") == 0 || strcmp(awb_enabled_str, "1") == 0) ? "true" : "false");
+    }
+    const char *awb_mode_str = g_hash_table_lookup(query, "awb_mode");
+    if (awb_mode_str) {
+        g_string_append_printf(request_json, ",\"awb_mode\":%s", awb_mode_str);
+    }
+
+    g_string_append(request_json, "}");
+
+    g_print("[DEBUG] ISP set request JSON: %s\n", request_json->str);
+
+    // Send TCP request to ISP service
+    gchar *response_json = tcp_client_request(request_json->str);
+    g_string_free(request_json, TRUE);
+
+    if (!response_json) {
+        gchar *error_json = g_strdup_printf("{\"error\":\"Failed to connect to ISP service at %s:%d. Make sure iv_aaa_service is running with -t option.\"}", 
+            isp_service_host, isp_service_port);
+        soup_message_set_status(msg, SOUP_STATUS_SERVICE_UNAVAILABLE);
+        soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, error_json, strlen(error_json));
+        g_free(error_json);
+        return;
+    }
+
+    g_print("[DEBUG] ISP set response: %s\n", response_json);
+
+    // Return response from TCP server
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+    soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+    soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, response_json, strlen(response_json));
+    g_free(response_json);
+}
+
+// System management: Get WiFi configuration
+static void system_get_wifi_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)query;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    gchar *request_json = g_strdup("{\"action\":\"get_wifi\"}");
+    gchar *response_json = tcp_client_request_to_host(request_json, system_manager_host, system_manager_port);
+    g_free(request_json);
+
+    if (!response_json) {
+        gchar *error_json = g_strdup_printf("{\"error\":\"Failed to connect to system manager at %s:%u. Make sure iv-system-manager is running.\"}", 
+            system_manager_host, system_manager_port);
+        soup_message_set_status(msg, SOUP_STATUS_SERVICE_UNAVAILABLE);
+        soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, error_json, strlen(error_json));
+        g_free(error_json);
+        return;
+    }
+
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+    soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+    soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, response_json, strlen(response_json));
+    g_free(response_json);
+}
+
+// System management: Set WiFi configuration
+static void system_set_wifi_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    if (!query) {
+        soup_message_set_status(msg, SOUP_STATUS_BAD_REQUEST);
+        return;
+    }
+
+    const char *ap_name = g_hash_table_lookup(query, "ap_name");
+    const char *password = g_hash_table_lookup(query, "password");
+    const char *mode = g_hash_table_lookup(query, "mode");
+
+    if (!ap_name || !password) {
+        soup_message_set_status(msg, SOUP_STATUS_BAD_REQUEST);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, "{\"error\":\"Missing 'ap_name' or 'password' parameter\"}", 52);
+        return;
+    }
+
+    gchar *escaped_ap_name = json_escape_string(ap_name);
+    gchar *escaped_password = json_escape_string(password);
+    gchar *request_json = NULL;
+    
+    if (mode) {
+        gchar *escaped_mode = json_escape_string(mode);
+        request_json = g_strdup_printf("{\"action\":\"set_wifi\",\"ap_name\":\"%s\",\"password\":\"%s\",\"mode\":\"%s\"}", 
+            escaped_ap_name, escaped_password, escaped_mode);
+        g_free(escaped_mode);
+    } else {
+        request_json = g_strdup_printf("{\"action\":\"set_wifi\",\"ap_name\":\"%s\",\"password\":\"%s\"}", 
+            escaped_ap_name, escaped_password);
+    }
+    
+    g_free(escaped_ap_name);
+    g_free(escaped_password);
+
+    gchar *response_json = tcp_client_request_to_host(request_json, system_manager_host, system_manager_port);
+    g_free(request_json);
+
+    if (!response_json) {
+        gchar *error_json = g_strdup_printf("{\"error\":\"Failed to connect to system manager at %s:%u. Make sure iv-system-manager is running.\"}", 
+            system_manager_host, system_manager_port);
+        soup_message_set_status(msg, SOUP_STATUS_SERVICE_UNAVAILABLE);
+        soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, error_json, strlen(error_json));
+        g_free(error_json);
+        return;
+    }
+
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+    soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+    soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, response_json, strlen(response_json));
+    g_free(response_json);
+}
+
+// System management: Get SD card capacity
+static void system_get_sd_capacity_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)query;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    gchar *request_json = g_strdup("{\"action\":\"get_sd_capacity\"}");
+    gchar *response_json = tcp_client_request_to_host(request_json, system_manager_host, system_manager_port);
+    g_free(request_json);
+
+    if (!response_json) {
+        gchar *error_json = g_strdup_printf("{\"error\":\"Failed to connect to system manager at %s:%u. Make sure iv-system-manager is running.\"}", 
+            system_manager_host, system_manager_port);
+        soup_message_set_status(msg, SOUP_STATUS_SERVICE_UNAVAILABLE);
+        soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, error_json, strlen(error_json));
+        g_free(error_json);
+        return;
+    }
+
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+    soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+    soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, response_json, strlen(response_json));
+    g_free(response_json);
+}
+
+// System management: Factory reset
+static void system_factory_reset_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)query;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    if (strcmp(method, "POST") != 0) {
+        soup_message_set_status(msg, SOUP_STATUS_METHOD_NOT_ALLOWED);
+        return;
+    }
+
+    gchar *request_json = g_strdup("{\"action\":\"factory_reset\"}");
+    gchar *response_json = tcp_client_request_to_host(request_json, system_manager_host, system_manager_port);
+    g_free(request_json);
+
+    if (!response_json) {
+        gchar *error_json = g_strdup_printf("{\"error\":\"Failed to connect to system manager at %s:%u. Make sure iv-system-manager is running.\"}", 
+            system_manager_host, system_manager_port);
+        soup_message_set_status(msg, SOUP_STATUS_SERVICE_UNAVAILABLE);
+        soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, error_json, strlen(error_json));
+        g_free(error_json);
+        return;
+    }
+
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+    soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+    soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, response_json, strlen(response_json));
+    g_free(response_json);
+}
+
+// System management: Firmware upgrade
+static void system_firmware_upgrade_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    if (strcmp(method, "POST") != 0) {
+        soup_message_set_status(msg, SOUP_STATUS_METHOD_NOT_ALLOWED);
+        return;
+    }
+
+    if (!query) {
+        soup_message_set_status(msg, SOUP_STATUS_BAD_REQUEST);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, "{\"error\":\"Missing query parameters\"}", 34);
+        return;
+    }
+
+    const char *firmware_file = g_hash_table_lookup(query, "firmware_file");
+    if (!firmware_file) {
+        soup_message_set_status(msg, SOUP_STATUS_BAD_REQUEST);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, "{\"error\":\"Missing 'firmware_file' parameter\"}", 47);
+        return;
+    }
+
+    gchar *escaped_file = json_escape_string(firmware_file);
+    gchar *request_json = g_strdup_printf("{\"action\":\"firmware_upgrade\",\"firmware_file\":\"%s\"}", escaped_file);
+    g_free(escaped_file);
+
+    gchar *response_json = tcp_client_request_to_host(request_json, system_manager_host, system_manager_port);
+    g_free(request_json);
+
+    if (!response_json) {
+        gchar *error_json = g_strdup_printf("{\"error\":\"Failed to connect to system manager at %s:%u. Make sure iv-system-manager is running.\"}", 
+            system_manager_host, system_manager_port);
+        soup_message_set_status(msg, SOUP_STATUS_SERVICE_UNAVAILABLE);
+        soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, error_json, strlen(error_json));
+        g_free(error_json);
+        return;
+    }
+
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+    soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+    soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, response_json, strlen(response_json));
+    g_free(response_json);
+}
+
+// System management: Get firmware info
+static void system_get_firmware_info_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)query;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    // Get firmware info from camera_config
+    camera_config_t *config = NULL;
+    gchar *config_file = g_strdup("camera_config.json");
+    config = camera_config_load(config_file);
+    g_free(config_file);
+
+    // Build JSON response using GString
+    GString *json_str = g_string_new("{");
+    g_string_append(json_str, "\"status\":\"success\"");
+    
+    if (config) {
+        if (config->sw_version) {
+            gchar *escaped = json_escape_string(config->sw_version);
+            g_string_append_printf(json_str, ",\"sw_version\":\"%s\"", escaped);
+            g_free(escaped);
+        }
+        if (config->sw_last_updated) {
+            gchar *escaped = json_escape_string(config->sw_last_updated);
+            g_string_append_printf(json_str, ",\"sw_last_updated\":\"%s\"", escaped);
+            g_free(escaped);
+        }
+        if (config->sdk_version) {
+            gchar *escaped = json_escape_string(config->sdk_version);
+            g_string_append_printf(json_str, ",\"sdk_version\":\"%s\"", escaped);
+            g_free(escaped);
+        }
+        if (config->isp_version) {
+            gchar *escaped = json_escape_string(config->isp_version);
+            g_string_append_printf(json_str, ",\"isp_version\":\"%s\"", escaped);
+            g_free(escaped);
+        }
+        if (config->cvflow_version) {
+            gchar *escaped = json_escape_string(config->cvflow_version);
+            g_string_append_printf(json_str, ",\"cvflow_version\":\"%s\"", escaped);
+            g_free(escaped);
+        }
+        if (config->hw_version) {
+            gchar *escaped = json_escape_string(config->hw_version);
+            g_string_append_printf(json_str, ",\"hw_version\":\"%s\"", escaped);
+            g_free(escaped);
+        }
+        
+        camera_config_free(config);
+    }
+    
+    g_string_append(json_str, "}");
+
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+    soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+    soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, json_str->str, json_str->len);
+    g_string_free(json_str, TRUE);
+}
+
+
+
+// System management: Get process status
+static void system_get_process_status_request(SoupServer *server, SoupMessage *msg, const char *path, GHashTable *query, SoupClientContext *client, gpointer user_data)
+{
+    (void)server;
+    (void)path;
+    (void)query;
+    (void)client;
+    (void)user_data;
+
+    const char *method = get_method_name(msg);
+    if (strcmp(method, "OPTIONS") == 0) {
+        log_request_info("OPTIONS", path, query);
+        handle_options_request(server, msg, path, query, client, user_data);
+        return;
+    }
+
+    log_request_info(method, path, query);
+    add_cors_headers(msg);
+
+    gchar *request_json = g_strdup("{\"action\":\"get_process_status\"}");
+    gchar *response_json = tcp_client_request_to_host(request_json, system_manager_host, system_manager_port);
+    g_free(request_json);
+
+    if (!response_json) {
+        gchar *error_json = g_strdup_printf("{\"error\":\"Failed to connect to system manager at %s:%u. Make sure iv-system-manager is running.\"}", 
+            system_manager_host, system_manager_port);
+        soup_message_set_status(msg, SOUP_STATUS_SERVICE_UNAVAILABLE);
+        soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+        soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, error_json, strlen(error_json));
+        g_free(error_json);
+        return;
+    }
+
+    soup_message_set_status(msg, SOUP_STATUS_OK);
+    soup_message_headers_set_content_type(msg->response_headers, "application/json", NULL);
+    soup_message_body_append(msg->response_body, SOUP_MEMORY_COPY, response_json, strlen(response_json));
+    g_free(response_json);
+}
+
+int main(int argc, char *argv[])
+{
+    gst_init(&argc, &argv);
+    GError *err = NULL;
+    camera_config_t *config = NULL;
+    gchar *config_file = NULL;
+
+    /* Parse command line arguments */
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--rtsp-port") == 0 && i + 1 < argc) rtsp_port = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--vod-rtsp-port") == 0 && i + 1 < argc) vod_rtsp_port = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--http-port") == 0 && i + 1 < argc) http_port = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
+            config_file = g_strdup(argv[++i]);
+        }
+    }
+
+    /* Use default config file if not specified via command line */
+    if (!config_file) {
+        config_file = g_strdup("camera_config.json");
+    }
+
+    /* Load camera configuration from file */
+    g_print("[INFO] Loading configuration from: %s\n", config_file);
+    config = camera_config_load(config_file);
+    // g_print(" [DEBUG] config->max_config->recording->encoder = %s\n",);
+
+    if (config) {
+        g_print("[INFO] Applying camera configuration...\n");
+        
+        /* Apply network settings (command line args override config) */
+        if (rtsp_port == 8554 && config->network) {
+            rtsp_port = config->network->rtsp_port;
+        }
+        if (vod_rtsp_port == 8555 && config->network) {
+            vod_rtsp_port = config->network->vod_rtsp_port;
+        }
+        if (http_port == 8080 && config->network) {
+            http_port = config->network->http_port;
+        }
+        
+        /* Apply camera default settings */
+        if (config->camera && config->camera->default_settings) {
+            camera_default_settings_t *def = config->camera->default_settings;
+            if (!video_format && def->encoder) {
+                video_format = g_strdup(def->encoder);
+            }
+            if (video_width == 1920 && def->width > 0) {
+                video_width = def->width;
+            }
+            if (video_height == 1080 && def->height > 0) {
+                video_height = def->height;
+            }
+            if (video_bitrate == 800000 && def->bitrate > 0) {
+                video_bitrate = def->bitrate;
+            }
+        }
+        
+        //stream0的格式
+        if (config->max_config && config->max_config->recording) {
+            video0_format = config->max_config->recording->encoder;
+            if(!video0_format){
+                video0_format = "h264";
+            }
+        }
+
+        /* Apply max_config->preview_streaming settings for RTSP streaming */
+        if (config->max_config && config->max_config->preview_streaming) {
+            camera_max_config_item_t *preview = config->max_config->preview_streaming;
+            /* Set stream ID from max_config */
+            video_stream_id = preview->stream;
+            g_print("[INFO] Using stream ID %d for RTSP preview streaming (from max_config)\n", video_stream_id);
+            
+            /* Override video settings with max_config if not set by command line */
+            if (!video_format && preview->encoder) {
+                video_format = g_strdup(preview->encoder);
+                g_print("[INFO] Video encoder from max_config: %s\n", video_format);
+            }
+            if (video_width == 1920 && preview->width > 0) {
+                video_width = preview->width;
+                g_print("[INFO] Video width from max_config: %u\n", video_width);
+            }
+            if (video_height == 1080 && preview->height > 0) {
+                video_height = preview->height;
+                g_print("[INFO] Video height from max_config: %u\n", video_height);
+            }
+            if (video_bitrate == 800000 && preview->bitrate > 0) {
+                video_bitrate = preview->bitrate;
+                g_print("[INFO] Video bitrate from max_config: %u\n", video_bitrate);
+            }
+        }
+
+        g_print("video_format=%s, video_width=%u, video_height=%u, video_bitrate=%u\n",
+            video_format ? video_format : "not set", video_width, video_height, video_bitrate);
+        
+        /* Apply audio settings */
+        if (config->audio) {
+            if (!audio_format && config->audio->encoder) {
+                audio_format = g_strdup(config->audio->encoder);
+            }
+            audio_enabled = config->audio->enabled;
+        }
+        
+        /* Update directory paths from config */
+        if (config->storage && config->storage->directories) {
+            if (config->storage->directories->photo_dir) {
+                g_free(snapshot_dir);
+                snapshot_dir = g_strdup(config->storage->directories->photo_dir);
+                /* Ensure trailing slash */
+                if (snapshot_dir[strlen(snapshot_dir) - 1] != '/') {
+                    gchar *tmp = g_strdup_printf("%s/", snapshot_dir);
+                    g_free(snapshot_dir);
+                    snapshot_dir = tmp;
+                }
+                g_print("[INFO] Photo directory: %s\n", snapshot_dir);
+            }
+            if (config->storage->directories->video_dir) {
+                g_free(record_dir);
+                record_dir = g_strdup(config->storage->directories->video_dir);
+                /* Ensure trailing slash */
+                if (record_dir[strlen(record_dir) - 1] != '/') {
+                    gchar *tmp = g_strdup_printf("%s/", record_dir);
+                    g_free(record_dir);
+                    record_dir = tmp;
+                }
+                g_print("[INFO] Video directory: %s\n", record_dir);
+            }
+        }
+        
+        /* Initialize date folder format (can be configured later) */
+        if (!date_folder_format) {
+            date_folder_format = g_strdup(DEFAULT_DATE_FORMAT);
+        }
+        
+        g_print("[INFO] Configuration applied successfully\n");
+    }
+    
+    /* Ensure directory paths are initialized (use defaults if config not loaded) */
+    if (!snapshot_dir) snapshot_dir = g_strdup(DEFAULT_SNAPSHOT_DIR);
+    if (!record_dir) record_dir = g_strdup(DEFAULT_RECORD_DIR);
+    if (!date_folder_format) {
+        date_folder_format = g_strdup(DEFAULT_DATE_FORMAT);
+    }
+
+    // get general streaming states 
+    int ret = -1;
+    for (size_t i = 0; i < MAX_ENCODE_STREAM_NUM; i++)
+    {
+        ret = query_stream_info(i, &g_stStreamInfo[i]);
+        if (ret != 0)
+        {
+            g_printerr("Failed to query stream %zu info\n", i);
+            // continue to query other streams
+        }
+        else
+        {
+            g_encoding_stream_index[g_encoding_stream_num] = i;
+            g_encoding_stream_num++;
+            if(g_stStreamInfo[i].type == IAV_STREAM_TYPE_H264)
+            {
+                g_print("Stream %zu: format=%d, width=%d, height=%d, fps=%d, bitrate=%d kbps\n", 
+                i, g_stStreamInfo[i].type, g_stStreamInfo[i].win.width, g_stStreamInfo[i].win.height,
+                g_stStreamInfo[i].abs_fps, g_stStreamInfo[i].extra.h26x_rc.average_bitrate);
+            }
+            else if(g_stStreamInfo[i].type == IAV_STREAM_TYPE_H265)
+            {
+                g_print("Stream %zu: format=%d, width=%d, height=%d, fps=%d, bitrate=%d kbps\n", 
+                i, g_stStreamInfo[i].type, g_stStreamInfo[i].win.width, g_stStreamInfo[i].win.height,
+                g_stStreamInfo[i].abs_fps, g_stStreamInfo[i].extra.h26x_rc.average_bitrate);
+            }
+            else
+            {
+                g_print("Stream %zu: format=%d, width=%d, height=%d, fps=%d, quality=%d\n", 
+                i, g_stStreamInfo[i].type, g_stStreamInfo[i].win.width, g_stStreamInfo[i].win.height,
+                g_stStreamInfo[i].abs_fps, g_stStreamInfo[i].mjpeg_cfg.quality);
+            }
+        }
+    }
+    g_print("Detected %d encoding streams\n", g_encoding_stream_num);
+
+    main_loop = g_main_loop_new(NULL, FALSE);
+
+  
+    // Initialize img_flow for ISP parameter access
+    // Note: fd_iav is already opened in query_stream_info, but we need to ensure it's open
+    if (fd_iav < 0) {
+        if ((fd_iav = open("/dev/iav", O_RDWR, 0)) < 0) {
+            g_printerr("Failed to open /dev/iav: %s\n", strerror(errno));
+            // Continue anyway, ISP functions may still work if img_flow is initialized elsewhere
+        }
+    }
+    
+    #if 0
+    // Initialize img_flow if not already initialized
+    // Note: This may be called multiple times, but img_flow should handle that
+    if (create_img_flow(fd_iav) < 0) {
+        g_printerr("Warning: Failed to create img_flow, ISP parameters may not be available\n");
+        // Continue anyway, other features should still work
+    }
+    #endif
+
+    // Initialize directories (use configured paths or defaults)
+    if (!snapshot_dir) snapshot_dir = g_strdup(DEFAULT_SNAPSHOT_DIR);
+    if (!record_dir) record_dir = g_strdup(DEFAULT_RECORD_DIR);
+    init_directories();
+
+    // Initialize record streams hash table
+    record_streams = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, free_record_stream);
+    
+    // Initialize RTMP streams hash table
+    rtmp_streams = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, free_rtmp_stream);
+
+    /* create amba video source pipeline and RTSP server based on current params */
+    /* Use defaults if not set from config or command line */
+    if (!video_format) {
+        if (config && config->camera && config->camera->default_settings && config->camera->default_settings->encoder) {
+            video_format = g_strdup(config->camera->default_settings->encoder);
+        } else {
+            video_format = g_strdup("h264");
+        }
+    }
+
+    g_print("2nd video_format=%s, video_width=%u, video_height=%u, video_bitrate=%u\n",
+            video_format ? video_format : "not set", video_width, video_height, video_bitrate);
+
+    if (!audio_format) {
+        if (config && config->audio && config->audio->encoder) {
+            audio_format = g_strdup(config->audio->encoder);
+        } else {
+            audio_format = g_strdup("opus");
+        }
+    }
+
+
+    if(create_video0_source_pipeline()!=0){
+        g_printerr("Failed to create video0 source pipeline\n");
+        return 1;
+    }
+
+
+    if (create_video_source_pipeline() != 0) {
+        g_printerr("Failed to create video source pipeline\n");
+        return 1;
+    }
+    // Audio pipeline will be created only if audio_enabled is TRUE
+    if (audio_enabled && create_audio_source_pipeline() != 0) {
+        g_printerr("Failed to create audio source pipeline, continuing without audio\n");
+        audio_enabled = FALSE;
+    }
+
+    g_printerr("Go to start rtsp serever!!!\n");
+
+    if (start_rtsp_server() != 0) {
+        g_printerr("Failed to start RTSP server\n");
+        return 1;
+    }
+
+    // _create_gst_pipeline_venccap_rtsp_loop_record();
+    // _run_gst_pipeline_venccap_rtsp_loop_record();
+
+
+    g_printerr("Go to create soup server !!!\n");
+
+    SoupServer *server = soup_server_new(SOUP_SERVER_SERVER_HEADER, "camera_service", NULL);
+    if (!server) {
+        g_printerr("[ERROR] Failed to create SoupServer\n");
+        return 1;
+    }
+    
+    g_print("[DEBUG] Starting HTTP server on port %u\n", http_port);
+    soup_server_listen_all(server, http_port, 0, &err);
+    if (err) {
+        g_printerr("[ERROR] Failed to start HTTP server on port %u: %s\n", http_port, err->message);
+        g_error_free(err);
+        g_object_unref(server);
+        return 1;
+    }
+    g_print("[DEBUG] HTTP server started successfully on port %u\n", http_port);
+
+    // Register HTTP handlers
+    soup_server_add_handler(server, "/snapshot", snapshot_request, NULL, NULL);
+    soup_server_add_handler(server, "/snapshot/list", snapshot_request, NULL, NULL);
+    soup_server_add_handler(server, "/snapshot/download", snapshot_request, NULL, NULL);
+    soup_server_add_handler(server, "/videos/list", videos_request, NULL, NULL);
+    soup_server_add_handler(server, "/videos/download", videos_request, NULL, NULL);
+    soup_server_add_handler(server, "/start_record", start_record_request, NULL, NULL);
+    soup_server_add_handler(server, "/stop_record", stop_record_request, NULL, NULL);
+    soup_server_add_handler(server, "/list_recordings", list_recordings_request, NULL, NULL);
+    soup_server_add_handler(server, "/params", params_request, NULL, NULL);
+    soup_server_add_handler(server, "/audio", audio_request, NULL, NULL);
+    soup_server_add_handler(server, "/vod/add", vod_add_request, NULL, NULL);
+    soup_server_add_handler(server, "/vod/remove", vod_remove_request, NULL, NULL);
+    soup_server_add_handler(server, "/vod/download", vod_download_request, NULL, NULL);
+    soup_server_add_handler(server, "/vod/list", vod_list_request, NULL, NULL);
+    soup_server_add_handler(server, "/rtmp/start", rtmp_start_request, NULL, NULL);
+    soup_server_add_handler(server, "/rtmp/stop", rtmp_stop_request, NULL, NULL);
+    soup_server_add_handler(server, "/rtmp/list", rtmp_list_request, NULL, NULL);
+    soup_server_add_handler(server, "/isp/get", isp_get_request, NULL, NULL);
+    soup_server_add_handler(server, "/isp/set", isp_set_request, NULL, NULL);
+    soup_server_add_handler(server, "/system/wifi/get", system_get_wifi_request, NULL, NULL);
+    soup_server_add_handler(server, "/system/wifi/set", system_set_wifi_request, NULL, NULL);
+    soup_server_add_handler(server, "/system/sd/capacity", system_get_sd_capacity_request, NULL, NULL);
+    soup_server_add_handler(server, "/system/factory_reset", system_factory_reset_request, NULL, NULL);
+    soup_server_add_handler(server, "/system/firmware/info", system_get_firmware_info_request, NULL, NULL);
+    soup_server_add_handler(server, "/system/firmware/upgrade", system_firmware_upgrade_request, NULL, NULL);
+    soup_server_add_handler(server, "/system/process/status", system_get_process_status_request, NULL, NULL);
+
+    g_print("Camera Service started\n");
+    g_print("HTTP API: http://localhost:%u\n", http_port);
+    g_print("Live RTSP: rtsp://localhost:%u/live\n", rtsp_port);
+    g_print("VOD RTSP: rtsp://localhost:%u (will be created on first VOD add)\n", vod_rtsp_port);
+    g_print("\nAPI Endpoints:\n");
+    g_print("  GET  /snapshot                    - Capture snapshot\n");
+    g_print("  GET  /snapshot/list               - List all snapshots\n");
+    g_print("  GET  /snapshot/download/<file>    - Download snapshot\n");
+    g_print("  GET  /videos/list                 - List all recorded videos\n");
+    g_print("  GET  /videos/download/<file>      - Download recorded video\n");
+    g_print("  POST /start_record?id=<id>&stream_id=<sid>&format=<fmt> - Start recording\n");
+    g_print("  POST /stop_record?id=<id>         - Stop recording\n");
+    g_print("  GET  /list_recordings             - List active recordings\n");
+    g_print("  GET  /params                      - Get camera parameters\n");
+    g_print("  POST /params?set=<key>:<value>    - Set camera parameter\n");
+    g_print("  GET  /audio                        - Get audio status\n");
+    g_print("  POST /audio?action=enable          - Enable audio in RTSP stream\n");
+    g_print("  POST /audio?action=disable         - Disable audio in RTSP stream\n");
+    g_print("  POST /vod/add?file=<path>&mount=<mount> - Add file to VOD\n");
+    g_print("  POST /vod/remove?mount=<mount>[&delete=true] - Remove VOD stream (optionally delete file)\n");
+    g_print("  GET  /vod/download?mount=<mount>  - Download VOD video file\n");
+    g_print("  GET  /vod/list                     - List VOD streams\n");
+    g_print("  POST /rtmp/start?url=<rtmp_url>&stream_id=<sid>[&audio=true][&video_format=<fmt>][&audio_format=<fmt>] - Start RTMP push\n");
+    g_print("  POST /rtmp/stop?id=<id>            - Stop RTMP push\n");
+    g_print("  GET  /rtmp/list                     - List active RTMP streams\n");
+    g_print("  GET  /isp/get[?channel=<id>]        - Get ISP parameters (sharpening, contrast, hue, saturation, brightness, AE, AWB)\n");
+    g_print("  POST /isp/set?<param>=<value>[&channel=<id>] - Set ISP parameter (sharpening, contrast, hue, saturation, brightness, ae_enabled, ae_target_ratio, awb_enabled, awb_mode)\n");
+
+    g_main_loop_run(main_loop);
+
+    g_printerr("After g_main_loop_run!!\n");
+
+    // Cleanup
+    if (vod_rtsp_ctx) {
+        quit_gst_pipeline_vod_rtsp(vod_rtsp_ctx);
+        destroy_gst_pipeline_vod_rtsp(vod_rtsp_ctx);
+    }
+    if (record_streams) {
+        g_hash_table_destroy(record_streams);
+    }
+    if (rtmp_streams) {
+        g_hash_table_destroy(rtmp_streams);
+    }
+    if (live_stream_factories) {
+        g_hash_table_destroy(live_stream_factories);
+    }
+    if (video_source_pipeline) {
+        gst_element_set_state(video_source_pipeline, GST_STATE_NULL);
+        gst_object_unref(video_source_pipeline);
+    }
+    if (audio_source_pipeline) {
+        gst_element_set_state(audio_source_pipeline, GST_STATE_NULL);
+        gst_object_unref(audio_source_pipeline);
+    }
+    if (rtsp_server) {
+        gst_object_unref(rtsp_server);
+    }
+    // Cleanup img_flow
+    if (fd_iav >= 0) {
+        destroy_img_flow();
+        close(fd_iav);
+        fd_iav = -1;
+    }
+    
+    /* Free configuration and directory paths */
+    if (config) {
+        camera_config_free(config);
+    }
+    
+    g_free(config_file);
+    g_free(snapshot_dir);
+    g_free(record_dir);
+    /* Clean up video source element reference */
+    if (video_source_element) {
+        gst_object_unref(video_source_element);
+        video_source_element = NULL;
+    }
+    
+    g_free(video_format);
+    g_free(audio_format);
+    g_free(video_profile);
+    g_free(video_level);
+    g_free(date_folder_format);
+    g_main_loop_unref(main_loop);
+
+    return 0;
+}

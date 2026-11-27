@@ -1,0 +1,46 @@
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR aarch64)
+
+if (NOT DEFINED TOOLCHAIN_BIN_DIR)
+	set(TOOLCHAIN_BIN_DIR "/opt/cortex-a76-2023.04-gcc12.2-linux5.15/bin")
+endif ()
+
+set(CMAKE_C_COMPILER   "${TOOLCHAIN_BIN_DIR}/aarch64-linux-gnu-gcc")
+set(CMAKE_CXX_COMPILER "${TOOLCHAIN_BIN_DIR}/aarch64-linux-gnu-g++")
+set(CMAKE_ASM_COMPILER "${TOOLCHAIN_BIN_DIR}/aarch64-linux-gnu-gcc")
+
+set(CMAKE_AR      "${TOOLCHAIN_BIN_DIR}/aarch64-linux-gnu-ar")
+set(CMAKE_RANLIB  "${TOOLCHAIN_BIN_DIR}/aarch64-linux-gnu-ranlib")
+set(CMAKE_NM      "${TOOLCHAIN_BIN_DIR}/aarch64-linux-gnu-nm")
+set(CMAKE_STRIP   "${TOOLCHAIN_BIN_DIR}/aarch64-linux-gnu-strip")
+set(CMAKE_OBJCOPY "${TOOLCHAIN_BIN_DIR}/aarch64-linux-gnu-objcopy")
+set(CMAKE_OBJDUMP "${TOOLCHAIN_BIN_DIR}/aarch64-linux-gnu-objdump")
+
+set(_EAZYAI_SYSROOT_BASE "/opt/cortex-a76-2023.04-gcc12.2-linux5.15/aarch64-linux-gnu/sysroot")
+set(_EAZYAI_GLOBAL_SYSROOT "${_EAZYAI_SYSROOT_BASE}/global-sysroot/cortex-a76")
+set(_EAZYAI_EA_SYSROOT "${_EAZYAI_SYSROOT_BASE}/sysroot")
+set(_EAZYAI_GCC14_RUNTIME_DIR "${_EAZYAI_GLOBAL_SYSROOT}/usr/lib/gcc/aarch64-ambarella-linux/14")
+
+set(CMAKE_SYSROOT "${_EAZYAI_GLOBAL_SYSROOT}")
+set(CMAKE_SYSROOT_COMPILE "${_EAZYAI_GLOBAL_SYSROOT}")
+set(CMAKE_SYSROOT_LINK "${_EAZYAI_GLOBAL_SYSROOT}")
+
+set(CMAKE_FIND_ROOT_PATH
+	"${_EAZYAI_EA_SYSROOT}"
+	"${_EAZYAI_GLOBAL_SYSROOT}")
+
+set(_EAZYAI_LINK_DIRS
+	"${_EAZYAI_GCC14_RUNTIME_DIR}"
+	"${_EAZYAI_EA_SYSROOT}/usr/lib"
+	"${_EAZYAI_GLOBAL_SYSROOT}/usr/lib64")
+foreach (_dir IN LISTS _EAZYAI_LINK_DIRS)
+	string(APPEND CMAKE_EXE_LINKER_FLAGS " -L${_dir}")
+	string(APPEND CMAKE_SHARED_LINKER_FLAGS " -L${_dir}")
+	string(APPEND CMAKE_EXE_LINKER_FLAGS " -Wl,-rpath-link,${_dir}")
+	string(APPEND CMAKE_SHARED_LINKER_FLAGS " -Wl,-rpath-link,${_dir}")
+endforeach ()
+
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)

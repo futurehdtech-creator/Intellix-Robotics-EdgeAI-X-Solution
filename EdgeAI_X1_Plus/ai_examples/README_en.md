@@ -1,112 +1,290 @@
-﻿# CV75 1080p Model Function Test Suite
+# EdgeAI X1 Plus AI Examples
 
-## 1 Purpose
+## 1. Overview
 
-This suite tests single- and dual-lane AI models on the EdgeAI X1 Plus CV75 board. It includes models, launch scripts, video resources, RTSP/recording programs and reference source code.
+The EdgeAI X1 Plus AI examples are maintained by iOnevision and provide AI model examples, prebuilt runtime programs, video-pipeline scripts, and board-support files for the EdgeAI X1 Plus development board.
 
-- Board IP: `10.0.0.2`
-- Login: `root`, empty password
-- Sensors: IMX678 (4K) and IMX662 (1080p)
-- Fixed deployment directory: `/sdcard/mmcblk0p7/suite_test`
+The main supported functions are:
 
-The suite contains prebuilt applications. PC-side development SDK installation is not required for functional testing. Use the separately delivered EdgeAI X1 Plus Application Development SDK for rebuilding or customization.
+- Single-camera AI inference;
+- Dual-camera AI inference;
+- Capturing live video with board cameras and analyzing it with AI;
+- Analyzing MP4 video files stored on the board;
+- Analyzing live video sent by a network camera or computer;
+- Streaming video with AI inference results over the network in real time;
+- Segmented loop recording of video with AI results on the board;
+- Starting, stopping, and checking the status of video pipelines.
 
-## 2 Directories
+These examples are intended mainly for feature evaluation, model validation, and application reference.
 
-| Directory | Description |
-|---|---|
-| `single/` | Eight single-lane models |
-| `dual/` | Seven dual-lane cases |
-| `extensions/` | Launch, stop, status, RTSP and recording orchestration |
-| `board_support/` | Board video scripts, Lua resources, RTSP/recording programs and source |
-| `build_reference/` | Build reference material |
+Running the existing model examples does not require a model-compilation SDK on the computer. Model conversion, program recompilation, and secondary development require a development environment and SDK that match EdgeAI X1 Plus.
 
-## 3 Deployment
+---
 
-Extraction must directly create:
+## 2. Repository Location
+
+After cloning the complete repository, this directory is located at:
 
 ```text
-/sdcard/mmcblk0p7/suite_test/README_zh.md
-/sdcard/mmcblk0p7/suite_test/README_en.md
-/sdcard/mmcblk0p7/suite_test/single/
-/sdcard/mmcblk0p7/suite_test/dual/
-/sdcard/mmcblk0p7/suite_test/extensions/
-/sdcard/mmcblk0p7/suite_test/board_support/
+<repository-clone-directory>/EdgeAI_X1_Plus/ai_examples
 ```
 
-After first extraction or replacing files:
+For example, if the complete repository is cloned on the board at:
+
+```text
+/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution
+```
+
+this directory is:
+
+```text
+/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution/EdgeAI_X1_Plus/ai_examples
+```
+
+Set the environment variable as follows:
 
 ```sh
-cd /sdcard/mmcblk0p7/suite_test
-chmod +x extensions/*.sh
-chmod +x board_support/bin/* board_support/scripts/*.sh
-find single dual -type f -name "*.sh" -exec chmod +x {} \;
+AI_EXAMPLES_ROOT=/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution/EdgeAI_X1_Plus/ai_examples
+export AI_EXAMPLES_ROOT
 ```
 
-## 4 Model index
+If only `ai_examples` is copied elsewhere on the board, set `AI_EXAMPLES_ROOT` to its actual copied path.
 
-### 4.1 Single lane
+The main scripts locate related models and resources relative to their own locations, so the repository does not have to be placed in a fixed directory.
 
-| Model | Function | RTSP |
-|---|---|---|
-| `yolo26s_det_track_416` | YOLO26s object detection and person tracking | `rtsp://10.0.0.2:8558/det` |
-| `yolo26n_det_track_416` | YOLO26n lightweight object detection and person tracking | `rtsp://10.0.0.2:8559/detn` |
-| `yolo26s_pose_416` | YOLO26s human pose estimation | `rtsp://10.0.0.2:8560/pose` |
-| `yolo26n_pose_416` | YOLO26n lightweight human pose estimation | `rtsp://10.0.0.2:8561/posen` |
-| `yolo26s_seg_416` | YOLO26s instance segmentation | `rtsp://10.0.0.2:8562/seg` |
-| `depth_anything_vits14_224` | Depth Anything monocular relative depth estimation | `rtsp://10.0.0.2:8563/depth` |
-| `yolo26s_face_mosaic_416` | YOLO26s face detection and mosaic | `rtsp://10.0.0.2/stream2` |
-| `yolov8n_face_mosaic_416` | YOLOv8n-Face detection and mosaic | `rtsp://10.0.0.2/stream2` |
+---
 
-### 4.2 Dual lane
+## 3. Directory Description
 
-| Model | Function | RTSP |
-|---|---|---|
-| `dual_yolo26s_det` | Dual YOLO26s object detection and tracking | `8558/cam0`, `8559/cam1` |
-| `dual_yolo26n_det` | Dual YOLO26n lightweight object detection and tracking | `8560/cam0`, `8561/cam1` |
-| `dual_yolo26s_pose` | Dual YOLO26s human pose estimation | `8560/cam0`, `8561/cam1` |
-| `yolo26s_det_pose` | Dual object detection and human pose | `8560/cam0`, `8561/cam1` |
-| `yolo26s_det_seg` | Dual object detection and instance segmentation | `8560/cam0`, `8561/cam1` |
-| `yolo26s_det_depth` | Dual object detection and relative depth | `8560/cam0`, `8561/cam1` |
-| `dual_yolo26s_face_mosaic` | Dual YOLO26s face mosaic | `/stream1`, `/stream2` |
+| Directory | Description |
+| :--- | :--- |
+| `single_sensor/` | Eight single-camera AI models |
+| `dual_sensors/` | Seven dual-camera AI model combinations |
+| `extensions/` | Startup, stop, status, RTSP output, and recording-control scripts for single-camera, dual-camera, and video pipelines |
+| `extensions/board_support/` | Board video-initialization scripts, Lua resources, RTSP/recording programs, and reference source code |
+| `external_video/` | MP4 and RTSP video decoding, AI inference, and EFM output functions |
 
-## 5 Test workflow
+See the README in each directory for detailed instructions.
 
-1. Extract the complete package to `/sdcard/mmcblk0p7/suite_test`.
-2. Set execute permissions.
-3. Select a model and read its top-level `README_en.md`; Chinese users can use `README_zh.md`.
-4. Use `extensions/run_rtsp_record_ai.sh` for ordinary single-lane models.
-5. Reboot and use `extensions/run_dual_all.sh` for ordinary dual-lane cases.
-6. Follow the dedicated EFM procedure for face cases.
-7. View results in VLC, then stop and export recordings as documented.
+---
 
-## 6 Recording
+## 4. Initial Preparation
 
-- Ordinary single lane: five 5-second files named `recD_*.mp4`.
-- Ordinary dual lane: six 10-second files per lane, up to 12 files in `recDual/`.
-- EFM face: record on the PC with FFmpeg. Install FFmpeg on Windows before first use; see the selected face model README.
+### 4.1 Set the Examples Directory
 
-Stop recording before copying board-side MP4 files.
+Set `AI_EXAMPLES_ROOT` to the actual `ai_examples` path:
 
-## 7 Technical boundaries
+```sh
+AI_EXAMPLES_ROOT=<repository-clone-directory>/EdgeAI_X1_Plus/ai_examples
+export AI_EXAMPLES_ROOT
+```
 
-- Video canvases are 1920×1080; model input size is separate from video resolution.
-- Ordinary video and EFM face paths cannot be mixed.
-- Dual cases share VP, DDR and CPU resources; 30-FPS video does not imply 30-FPS AI inference.
-- Depth Anything produces relative, not metric, depth.
-- Tracking IDs are lane-local; cross-camera ReID is not provided.
+For example:
 
-## 8 Troubleshooting
+```sh
+AI_EXAMPLES_ROOT=/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution/EdgeAI_X1_Plus/ai_examples
+export AI_EXAMPLES_ROOT
+```
 
-- `[MISS]`: verify paths and restore execute permissions.
-- VLC cannot connect: check networking, processes, ports and model logs.
-- Only one dual lane appears: stop, reboot and restart the dual case.
-- MP4 cannot play: stop recording before copying files.
+### 4.2 Set the Runtime Data Directory
 
-## 9 Documentation
+Store logs, recordings, and temporary output in a separate directory:
 
-- Root `README_zh.md` / `README_en.md`: suite overview and overall test workflow.
-- Model-level `README_zh.md` / `README_en.md`: complete procedure for the selected model.
-- Model-level `README_zh.md` / `README_en.md`: complete Chinese and English guides.
+```sh
+STATE_ROOT=/sdcard/mmcblk0p7/intellix-edgeai-data
+export STATE_ROOT
+```
 
-For board connection, networking and SSH login, see Chapters 2 and 3 of the EdgeAI X1 Plus Quick Start Guide.
+A separate runtime directory prevents logs and recordings from being mixed with program files and makes cleanup and backup easier.
+
+### 4.3 Set Execute Permissions
+
+After the first clone, copy, extraction, or file replacement, run:
+
+```sh
+find "$AI_EXAMPLES_ROOT" \
+  -type f \
+  -name '*.sh' \
+  -exec chmod 755 {} +
+
+find "$AI_EXAMPLES_ROOT" \
+  -type f \
+  -path '*/bin/*' \
+  -exec chmod 755 {} +
+
+find "$AI_EXAMPLES_ROOT" \
+  -type f \
+  -path '*/tools/*' \
+  -exec chmod 755 {} +
+```
+
+### 4.4 Check Storage Space
+
+Before running models and recording, check the partition containing the data directory:
+
+```sh
+mkdir -p "$STATE_ROOT"
+df -h "$STATE_ROOT"
+```
+
+Recordings and external-video results can continuously consume storage. Make sure that the target partition has sufficient capacity.
+
+---
+
+## 5. Basic Workflow
+
+Use this directory in the following order:
+
+1. Clone or copy the complete repository to the development board;
+2. Set `AI_EXAMPLES_ROOT`;
+3. Set `STATE_ROOT`;
+4. Set execute permissions on scripts and programs;
+5. Select a single-camera, dual-camera, or external-video function;
+6. Read `README_en.md` in the corresponding model or function directory;
+7. Start the function according to that README;
+8. View results with VLC or another RTSP-compatible player;
+9. Run the corresponding stop script after testing;
+10. Stop recording before copying or saving MP4 files.
+
+Refer to the README in the corresponding model directory for startup arguments, RTSP URLs, recording locations, and troubleshooting.
+
+---
+
+## 6. Runtime Data
+
+The following data may be generated at runtime:
+
+- AI runtime logs;
+- Video-pipeline logs;
+- Model output;
+- Single-camera recordings;
+- Dual-camera recordings;
+- External-video processing results;
+- Temporary runtime state.
+
+This data is not part of the model program itself.
+
+Single-camera, dual-camera, and external-video scripts support `STATE_ROOT` for selecting the runtime data directory. Some external-video functions also support `--out-dir` for selecting a separate output directory.
+
+Recommended setting:
+
+```sh
+STATE_ROOT=/sdcard/mmcblk0p7/intellix-edgeai-data
+export STATE_ROOT
+```
+
+See the corresponding model or function README for directory structures and file names.
+
+Before copying recordings from the board, run the corresponding stop script so that the final MP4 file is finalized.
+
+---
+
+## 7. Recommendations
+
+- Set execute permissions on scripts and programs before the first run;
+- Confirm that the board has sufficient storage before running;
+- Before using a dual-camera function, confirm that both sensors and cables are connected securely;
+- Stop the current video pipeline before switching between single-camera, dual-camera, and external-video functions;
+- Do not hot-switch the underlying IAV, EFM, or recording pipeline while the video pipeline is running;
+- When switching between models with different video-memory configurations, stop the function and reboot the board;
+- Run the corresponding stop script before copying recordings;
+- Do not delete models, configuration files, or runtime libraries from model directories;
+- Keep shell scripts in LF line-ending format;
+- When an error occurs, first consult the logging and troubleshooting sections in the corresponding model directory.
+
+A video stream reaching its specified frame rate does not mean that AI inference reaches the same rate. Different models and dual-camera combinations share compute, memory, and video-processing resources on the board.
+
+---
+
+## 8. Troubleshooting
+
+### Script Cannot Run
+
+Set execute permissions again and confirm that the script uses LF line endings.
+
+### File or Directory Not Found
+
+Check:
+
+```sh
+echo "$AI_EXAMPLES_ROOT"
+ls -la "$AI_EXAMPLES_ROOT"
+```
+
+Confirm that `AI_EXAMPLES_ROOT` points to the actual `ai_examples` directory.
+
+### VLC Cannot Connect
+
+Check:
+
+- The computer and development board can communicate;
+- The RTSP URL, port, and path are correct;
+- The corresponding video service has started;
+- The corresponding logs contain no relevant errors.
+
+### Only One Dual-Camera Feed Is Available
+
+Check:
+
+- Both sensors are connected securely;
+- Both recording files continue to grow;
+- The lane0 and lane1 logs continue to update.
+
+Stop the current function, reboot the board, and test again.
+
+### MP4 Cannot Be Played
+
+The recording may not have been finalized. Run the corresponding stop script before copying it.
+
+### Insufficient Storage Space
+
+Check:
+
+```sh
+df -h
+du -sh "$STATE_ROOT"
+```
+
+Remove logs, recordings, and test output that are no longer needed, or place `STATE_ROOT` on a larger partition.
+
+---
+
+## 9. Documentation Navigation
+
+### Single-Camera Models
+
+```text
+single_sensor/<model-name>/README_en.md
+```
+
+### Dual-Camera Models
+
+```text
+dual_sensors/<model-combination>/README_en.md
+```
+
+### Video-File and Network-Video Analysis
+
+```text
+external_video/README_en.md
+```
+
+### Extension Control Scripts
+
+```text
+extensions/README_en.md
+```
+
+### Board-Support Files
+
+```text
+extensions/board_support/README_en.md
+```
+
+For Chinese documentation, open the corresponding:
+
+```text
+README_zh.md
+```
+
+For board connection, networking, SSH login, and development-environment information, refer to the device delivery documentation.

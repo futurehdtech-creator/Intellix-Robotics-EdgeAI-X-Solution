@@ -1,115 +1,253 @@
-﻿# yolo26s_det_pose Dual object detection and human pose
+# YOLO26s Object Detection and Human Pose Estimation
 
-## 1 Overview
+## 1. Model Description
 
-| Lane | Sensor | Model | Canvas | Stream | RTSP |
-|---|---|---|---:|---:|---|
-| cam0 / lane0 | IMX678 | YOLO26s detection and tracking | 0 | 0 | `rtsp://10.0.0.2:8560/cam0` |
-| cam1 / lane1 | IMX662 | YOLO26s pose estimation | 1 | 1 | `rtsp://10.0.0.2:8561/cam1` |
+This example runs different functions on two independent camera feeds: lane0 performs YOLO26s object detection and tracking, while lane1 performs YOLO26s human pose estimation.
 
-The lanes use two independent sensors. This is neither duplicate inference on one frame nor network batch=2.
+| Channel | Camera | Model | Canvas | Stream | RTSP URL |
+| :--- | :--- | :--- | ---: | ---: | :--- |
+| cam0 / lane0 | IMX678 | YOLO26s object detection and tracking | 0 | 0 | `rtsp://<BOARD_IP>:8560/cam0` |
+| cam1 / lane1 | IMX662 | YOLO26s human pose estimation | 1 | 1 | `rtsp://<BOARD_IP>:8561/cam1` |
 
-## 2 Deployment and first-time permissions
+The two video feeds come from independent cameras. They are neither duplicate inference on the same frame nor model inference with `batch=2`.
 
-Extract the complete suite to `/sdcard/mmcblk0p7/suite_test`. Verify the model directory first:
+## 2. Model Directory
+
+After cloning the complete repository, this model is located at:
+
+```text
+<repository-clone-directory>/EdgeAI_X1_Plus/ai_examples/dual_sensors/yolo26s_det_pose
+```
+
+`lane0/` and `lane1/` contain the model and runtime files for their respective cameras. Normal users should use the unified entry point:
+
+```text
+extensions/run_dual_all.sh
+```
+
+This entry point prepares the dual video pipeline, runs both AI models, starts two RTSP video streams with AI results, and performs loop recording on the board. Do not run `prepare_video.sh` separately in lane0 and lane1.
+
+## 3. Prerequisites
+
+### 3.1 Hardware and Environment Requirements
+
+- EdgeAI X1 Plus development board;
+- Correctly connected IMX678 and IMX662 cameras;
+- Available storage space on the board;
+- A computer with network access to the development board;
+- VLC or another RTSP-compatible player.
+
+### 3.2 Set Paths
+
+The following example assumes that the complete repository is located at:
+
+```text
+/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution
+```
 
 ```sh
-ssh root@10.0.0.2
-ls -ld /sdcard/mmcblk0p7/suite_test/dual/yolo26s_det_pose
+REPOSITORY_ROOT=/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution
+AI_EXAMPLES_ROOT="$REPOSITORY_ROOT/EdgeAI_X1_Plus/ai_examples"
+MODEL_ROOT="$AI_EXAMPLES_ROOT/dual_sensors/yolo26s_det_pose"
+STATE_ROOT=/sdcard/mmcblk0p7/intellix-edgeai-data
+
+export REPOSITORY_ROOT AI_EXAMPLES_ROOT MODEL_ROOT STATE_ROOT
 ```
 
-After first extraction or replacing files, run:
+If the repository is elsewhere, change `REPOSITORY_ROOT`. Verify the model directory:
 
 ```sh
-cd /sdcard/mmcblk0p7/suite_test
-chmod +x extensions/*.sh
-chmod +x board_support/bin/* board_support/scripts/*.sh
-chmod +x dual/yolo26s_det_pose/run_dual.sh dual/yolo26s_det_pose/prepare_video.sh dual/yolo26s_det_pose/preflight.sh
-chmod +x dual/yolo26s_det_pose/lane0/run.sh dual/yolo26s_det_pose/lane1/run.sh
-chmod +x dual/yolo26s_det_pose/lane0/preflight.sh dual/yolo26s_det_pose/lane1/preflight.sh
-chmod +x dual/yolo26s_det_pose/lane0/bin/* dual/yolo26s_det_pose/lane1/bin/*
+test -d "$MODEL_ROOT" && echo "model directory OK"
 ```
 
-## 3 Start
+### 3.3 Set Execute Permissions
 
-Reboot before starting a dual-lane case:
+Run the following commands after the first clone, copy, extraction, or file replacement:
 
 ```sh
-sync && reboot
+chmod 755 \
+  "$AI_EXAMPLES_ROOT/extensions/run_dual_all.sh" \
+  "$AI_EXAMPLES_ROOT/extensions/stop_dual_all.sh"
+
+find "$MODEL_ROOT" -type f -name '*.sh' -exec chmod 755 {} +
+find "$MODEL_ROOT/lane0/bin" -type f -exec chmod 755 {} +
+find "$MODEL_ROOT/lane0/tools" -type f -exec chmod 755 {} +
+find "$MODEL_ROOT/lane1/bin" -type f -exec chmod 755 {} +
+find "$MODEL_ROOT/lane1/tools" -type f -exec chmod 755 {} +
+find "$AI_EXAMPLES_ROOT/extensions/board_support/bin" -type f -exec chmod 755 {} +
+find "$AI_EXAMPLES_ROOT/extensions/board_support/scripts" \
+  -type f -name '*.sh' -exec chmod 755 {} +
 ```
 
-Reconnect and run:
+## 4. Start the Models
+
+If the board has just run a single-camera model, external video, face mosaic, or another function with a different video-memory configuration, stop it and reboot the board first. After logging in again, set the path variables from Section 3.2.
 
 ```sh
-sh /sdcard/mmcblk0p7/suite_test/extensions/run_dual_all.sh yolo26s_det_pose 8560 8561
+AI_EXAMPLES_ROOT="$AI_EXAMPLES_ROOT" \
+STATE_ROOT="$STATE_ROOT" \
+sh "$AI_EXAMPLES_ROOT/extensions/run_dual_all.sh" \
+  yolo26s_det_pose \
+  8560 \
+  8561
 ```
 
-This starts dual video, two AI lanes, two RTSP streams and loop recording.
+The arguments are the dual-model name, cam0 port, and cam1 port. The command starts dual video, both AI processes, two RTSP streams with AI results, and loop recording on the board. No failed item should appear after startup.
 
-## 4 View the results
+Running the startup script again clears old recordings from the dual-recording directory. Copy any recordings that must be retained beforehand.
 
-Method 1: start both VLC sessions from Windows Command Prompt:
+## 5. View AI Results
 
-```cmd
-vlc.exe --rtsp-tcp "rtsp://10.0.0.2:8560/cam0"
-vlc.exe --rtsp-tcp "rtsp://10.0.0.2:8561/cam1"
+Assuming that the development board IP address is `10.0.0.2`:
+
+```text
+cam0: rtsp://10.0.0.2:8560/cam0
+cam1: rtsp://10.0.0.2:8561/cam1
 ```
 
-Method 2: in VLC, select **Media > Open Network Stream** and open the two RTSP URLs above.
+### 5.1 VLC Graphical Interface
 
-- cam0: boxes and tracking IDs.
-- cam1: human keypoints and skeletons.
+In VLC, select **Media > Open Network Stream** and enter each RTSP URL.
 
-## 5 Loop recording
-
-Recording directory: `/sdcard/mmcblk0p7/suite_test/recDual/`
-
-| Lane | File name | Segment duration | Maximum files |
-|---|---|---:|---:|
-| cam0 | `c0_000000NN.mp4` | 10 seconds | 6 |
-| cam1 | `c1_000000NN.mp4` | 10 seconds | 6 |
-
-The two lanes keep up to 12 files in total and overwrite their own oldest files. Starting `run_dual_all.sh` again removes old recordings, so export files first.
-
-## 6 Stop and export
+### 5.2 VLC Command Line
 
 ```sh
-sh /sdcard/mmcblk0p7/suite_test/extensions/stop_dual_all.sh
+vlc --rtsp-tcp "rtsp://10.0.0.2:8560/cam0"
+vlc --rtsp-tcp "rtsp://10.0.0.2:8561/cam1"
 ```
 
-Wait about three seconds, then export from Windows:
+- cam0 should display object bounding boxes, classes, confidence scores, and person tracking IDs;
+- cam1 should display human bounding boxes, 17 body keypoints, and skeleton connections.
 
-```cmd
-mkdir records\dual
-scp root@10.0.0.2:/sdcard/mmcblk0p7/suite_test/recDual/*.mp4 records\dual\
-vlc.exe records\dual\c0_00000001.mp4
-vlc.exe records\dual\c1_00000001.mp4
+Model results may be affected by lighting, distance, occlusion, object size, and motion blur.
+
+## 6. Recordings, Logs, and Output
+
+### 6.1 Dual-Channel Loop Recording
+
+```text
+$STATE_ROOT/recordings/dual/
 ```
 
-## 7 Dual-lane technical notes
+cam0 recordings are named `c0_*.mp4` and cam1 recordings are named `c1_*.mp4`. By default, each channel retains up to six segments of approximately ten seconds and overwrites its own older recordings.
 
-- Both models share VP, DDR and CPU resources; two 30-FPS AI rates are not guaranteed.
-- Separate OSD offsets prevent results from appearing on the other stream.
-- Tracking IDs are lane-local; cross-camera ReID is not provided.
-- Do not run the lane-local `prepare_video.sh` scripts because one may replace the other video resource.
-- Use `extensions/run_dual_all.sh` for customer functional testing.
+```sh
+find "$STATE_ROOT/recordings/dual" \
+  -type f -name '*.mp4' -exec ls -lh {} \;
+```
 
-## 8 Logs and output
+### 6.2 AI Logs
 
-- Logs: `/sdcard/mmcblk0p7/suite_test/logs/dual_yolo26s_det_pose/`
-- Recordings: `/sdcard/mmcblk0p7/suite_test/recDual/`
-- AI output: `/sdcard/mmcblk0p7/suite_test/ai_out/`
+```text
+$STATE_ROOT/logs/dual_yolo26s_det_pose/lane0.log
+$STATE_ROOT/logs/dual_yolo26s_det_pose/lane1.log
+```
 
-## 9 Troubleshooting
+```sh
+tail -100 "$STATE_ROOT/logs/dual_yolo26s_det_pose/lane0.log"
+tail -100 "$STATE_ROOT/logs/dual_yolo26s_det_pose/lane1.log"
+```
 
-- `[MISS] lane0/run.sh` or `lane1/run.sh`: verify that the complete package was extracted directly as `suite_test` and that both files exist.
-- VLC cannot connect: check PC networking, venccap processes and the selected ports.
-- Only one lane appears: stop, reboot the board and start the dual case again.
-- MP4 cannot play: stop recording before copying files.
+### 6.3 RTSP and Recording Logs
 
-## 10 Related files
+```text
+$STATE_ROOT/logs/dual_yolo26s_det_pose/loop_cam0.log
+$STATE_ROOT/logs/dual_yolo26s_det_pose/loop_cam1.log
+```
 
-- `extensions/dual_1080p_v4.lua`: dual 1080p video resource.
-- `board_support/bin/test-venccap-rtsp-loop-record-multilane`: dual RTSP and loop-recording program.
+### 6.4 AI Output
 
-For board connection, networking and SSH login, see Chapters 2 and 3 of the EdgeAI X1 Plus Quick Start Guide.
+```text
+$STATE_ROOT/logs/dual_yolo26s_det_pose/lane0/
+$STATE_ROOT/logs/dual_yolo26s_det_pose/lane1/
+```
+
+## 7. Stop the Models
+
+```sh
+STATE_ROOT="$STATE_ROOT" \
+sh "$AI_EXAMPLES_ROOT/extensions/stop_dual_all.sh"
+```
+
+The stop script ends both AI, RTSP, and loop-recording processes and finalizes the last MP4 segments. Stop the models before copying recordings or switching models.
+
+## 8. Copy Recordings to a Computer
+
+### 8.1 Windows PowerShell
+
+```powershell
+New-Item -ItemType Directory -Force "E:\edgeai_records\yolo26s_det_pose"
+
+scp `
+  "root@10.0.0.2:/sdcard/mmcblk0p7/intellix-edgeai-data/recordings/dual/*.mp4" `
+  "E:\edgeai_records\yolo26s_det_pose\"
+```
+
+Replace the board IP address, user, or `STATE_ROOT` if they differ.
+
+## 9. Adjustable Parameters
+
+Use `CONF_THRESHOLD`, `TOP_K`, and `TRACK_CLASS_ID` to adjust detection and tracking on lane0. Use `POSE_CONF_THRESHOLD` (default: 0.45) and `KPT_THRESHOLD` (default: 0.25) to adjust pose results on lane1.
+
+## 10. Technical Notes
+
+- lane0 uses canvas 0 and stream 0;
+- lane1 uses canvas 1 and stream 1;
+- Both AI processes share VP, DDR, and CPU resources;
+- Both AI processes are not guaranteed to reach 30 FPS;
+- The two OSD paths use separate display buffers so their results do not interfere;
+- Both video frames are 1920×1080;
+- The video output frame rate is not the same as the actual AI inference rate;
+- Both models use 416×416 input. The pose model outputs body keypoints and skeleton connections only; it does not directly provide action classification or fall alarms.
+- Actual performance and resource usage must be measured on the target board.
+
+## 11. Troubleshooting
+
+### 11.1 Script Reports Insufficient Permissions
+
+Repeat the permission commands in Section 3.3.
+
+### 11.2 Model File Not Found
+
+```sh
+ls -lh "$MODEL_ROOT/lane0/model/model.bin"
+ls -lh "$MODEL_ROOT/lane1/model/model.bin"
+```
+
+### 11.3 Only One Video Feed Is Available
+
+Check both cameras and cables, both RTSP ports, and `loop_cam0.log` and `loop_cam1.log`. Stop the models, reboot the board, and start again if necessary.
+
+### 11.4 Only One Channel Shows AI Results
+
+Check whether the lane0 and lane1 logs continue to update.
+
+### 11.5 VLC Cannot Connect
+
+Check network connectivity between the computer and development board, the board IP address, both RTSP ports, and the corresponding logs.
+
+### 11.6 Recording File Cannot Be Played
+
+Run the stop command in Section 7 to finalize the MP4 file before copying it.
+
+### 11.7 Insufficient Storage Space
+
+```sh
+df -h "$STATE_ROOT"
+du -sh "$STATE_ROOT"
+```
+
+## 12. Related Files
+
+| File | Description |
+| :--- | :--- |
+| `manifest.json` | Dual-model combination and video-mapping information |
+| `config/video.env` | Dual-camera configuration |
+| `run_dual.sh` | Dual-AI runtime entry point |
+| `preflight.sh` | Dual-runtime environment check |
+| `prepare_video.sh` | Dual-video resource preparation |
+| `lane0/` | First-channel model and runtime files |
+| `lane1/` | Second-channel model and runtime files |
+| `SHA256SUMS.txt` | File-integrity verification information |
+
+The unified startup and stop scripts are `extensions/run_dual_all.sh` and `extensions/stop_dual_all.sh`, respectively.

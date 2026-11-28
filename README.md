@@ -245,7 +245,7 @@ Intellix-Robotics-EdgeAI-X-Solution/
 │   ├── images/
 │   └── video/
 ├── README_zh.md          Chinese repository overview
-├── README_en.md          English repository overview
+├── README.md          English repository overview
 └── LICENSE
 ```
 

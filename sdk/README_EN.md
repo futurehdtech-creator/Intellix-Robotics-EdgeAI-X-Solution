@@ -24,11 +24,6 @@ Refer to the notes for the corresponding release for the exact toolchain version
 
 ## 2. amba_gst_helper
 
-File:
-
-```text
-amba_gst_helper.tar.gz
-```
 
 `amba_gst_helper` is a video-application development component for EdgeAI X1 Plus. It mainly contains:
 
@@ -45,11 +40,6 @@ This component is suitable for developing applications that combine RTSP streami
 
 ## 3. EazyAI
 
-File:
-
-```text
-eazyai.rar
-```
 
 EazyAI is an AI-application development component for EdgeAI X1 Plus. It mainly contains:
 

@@ -24,12 +24,6 @@
 
 ## 2. amba_gst_helper
 
-文件：
-
-```text
-amba_gst_helper.tar.gz
-```
-
 `amba_gst_helper`是EdgeAI X1 Plus视频应用开发组件，主要包含：
 
 - `amba_gst_helper`相关头文件和源码；
@@ -44,12 +38,6 @@ amba_gst_helper.tar.gz
 该组件适合开发RTSP推流、录像、视频播放、视频解码以及视频与AI结合的应用程序。
 
 ## 3. EazyAI
-
-文件：
-
-```text
-eazyai.rar
-```
 
 EazyAI是EdgeAI X1 Plus AI应用开发组件，主要包含：
 

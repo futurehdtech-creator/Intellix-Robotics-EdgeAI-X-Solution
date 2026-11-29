@@ -2,11 +2,12 @@
 
 iOnevision EdgeAI X series development boards, AI example applications, SDKs, and technical documentation.
 
-> 📷 **[To be added: repository header product image]**
->
-> Suggested path:
->
-> `doc/images/edgeai-x1-plus/product-overview.jpg`
+<p align="center">
+  <img src="doc/images/board-front.jpg"
+       alt="EdgeAI X1 Plus application overview"
+       width="420"
+       height="720">
+</p>
 
 ---
 
@@ -56,16 +57,7 @@ The board features a modular design and is intended for applications such as:
 - Video gateways;
 - Remote monitoring and network-video applications.
 
-> 📷 **[EdgeAI X1 Plus development board front view]**
-
-<p align="center">
-  <img src="doc/images/board-front.jpg"
-       alt="EdgeAI X1 Plus development board front view"
-       width="420"
-       height="550">
-</p>
-
-> 📷 **[EdgeAI X1 Plus application setup]**
+> 📷 **[EdgeAI X1 Plus application scenarios]**
 
 <p align="center">
   <img src="doc/images/application-overview.jpg"
@@ -106,11 +98,13 @@ This section showcases the main features currently implemented on EdgeAI X1 Plus
 
 This feature is used to validate multi-camera image acquisition, including hardware-level real-time synchronization between two cameras, synchronized ISP exposure parameters, dual-stream image stitching, heterogeneous sensor fusion, fisheye distortion correction, and high-frame-rate processing performance.
 
-> 🎞️ **[Dual-camera AI processing GIF]**
->
-> Suggested path:
->
-> `doc/video/edgeai-x1-plus/dual-camera-demo.gif`
+> 🎞️ **[Dual-stream image stitching]**
+
+<p align="center">
+  <img src="doc/images/dual_sensor.png"
+       alt="EdgeAI X1 Plus dual-stream image stitching"
+       width="640">
+</p>
 
 ### 4.2 Object Detection and Tracking
 

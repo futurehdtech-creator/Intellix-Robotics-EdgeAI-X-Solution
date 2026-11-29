@@ -1,12 +1,12 @@
 # iOnevision EdgeAI X Series Boards & Solutions
 
 iOnevision EdgeAI X系列开发板、AI 示例程序、开发工具及技术文档。
-
-> 📷 **【待添加：仓库顶部产品宣传主图】**
->
-> 建议路径：
->
-> `doc/images/edgeai-x1-plus/product-overview.jpg`
+<p align="center">
+  <img src="doc/images/board-front.jpg"
+       alt="EdgeAI X1 Plus application overview"
+       width="420"
+       height="720">
+</p>
 
 ---
 
@@ -57,15 +57,6 @@ EdgeAI X1 Plus 是 iOnevision 推出的智能视觉开发板，可作为 EdgeAI 
 - 视频网关；
 - 远程监控和网络视频应用。
 
-> 📷 **【EdgeAI X1 Plus 开发板正面照片】**
-
-<p align="center">
-  <img src="doc/images/board-front.jpg"
-       alt="EdgeAI X1 Plus application overview"
-       width="420"
-       height="550">
-</p>
-
 > 📷 **【EdgeAI X1 Plus 应用场景图片】**
 
 <p align="center">
@@ -103,15 +94,16 @@ EdgeAI X1 Plus 可用于完成以下工作：
 
 本节用于展示 EdgeAI X1 Plus 当前已经实现的主要功能。
 
-### 4.1 双摄像头 AI 处理
+### 4.1 双摄像头处理
 
 用于验证多摄像头图像采集，包括2个摄像头的硬实时同步，同步的ISP曝光参数，双路图像拼接，异构传感器融合、鱼眼畸变矫正及高帧率处理性能。
 
-> 🎞️ **【双摄像头 AI 处理 GIF】**
->
-> 建议路径：
->
-> `doc/video/edgeai-x1-plus/dual-camera-demo.gif`
+> 🎞️ **【双路图像拼接】**
+<p align="center">
+  <img src="doc/images/dual_sensor.png"
+       alt="EdgeAI X1 Plus application overview"
+       width="640">
+</p>
 
 
 ### 4.2 目标检测与跟踪

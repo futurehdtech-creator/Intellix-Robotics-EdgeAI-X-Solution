@@ -221,11 +221,11 @@ For application examples, see:
 
 This section showcases the main features currently implemented on EdgeAI X1 Plus.
 
-### 4.1 Dual-Camera AI Processing
+### 4.1 Dual-CMOS Sensor ISP & Stitching & AI Processing
 
 This feature is used to validate multi-camera image acquisition, including hardware-level real-time synchronization between two cameras, synchronized ISP exposure parameters, dual-stream image stitching, heterogeneous sensor fusion, fisheye distortion correction, and high-frame-rate processing performance.
 
-> 🎞️ **[Dual-stream image stitching]**
+> 🎞️ **[Dual-CMOS Sensor ISP & Stitching]**
 
 <p align="center">
   <img src="doc/images/dual_sensor.png"

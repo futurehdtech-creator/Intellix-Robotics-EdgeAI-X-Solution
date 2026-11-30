@@ -1,19 +1,135 @@
-# iOnevision EdgeAI X Series Boards & Solutions
+# iOneVision EdgeAI X Series Boards & Solutions
 
-iOnevision EdgeAI X series development boards, AI example applications, SDKs, and technical documentation.
+English | [简体中文](README_zh-CN.md)
 
-<p align="center">
-  <img src="doc/images/board-front.jpg"
-       alt="EdgeAI X1 Plus application overview"
-       width="420"
-       height="720">
-</p>
+iOneVision EdgeAI X series development boards, AI example applications, SDKs, and technical documentation.
+
+## iOneVision EDGE AI Vision Computing Platform | Product Specifications Overview
+
+iOneVision Edge AI vision computing platforms are designed for on-device AI inference, multi-camera perception, intelligent video analytics, and video processing from 4K to 8K.
+
+<table>
+  <thead>
+    <tr>
+      <th>Specification</th>
+      <th>EdgeAI X1 Plus</th>
+      <th>EdgeAI X3</th>
+      <th>EdgeAI X10</th>
+      <th>EdgeAI X30</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td></td>
+      <td>Small-form-factor 4K+ Vision AI<br>Dual CMOS sensor inputs</td>
+      <td>High-performance 4K+ Vision AI</td>
+      <td>High-performance Vision AI with precise hardware synchronization</td>
+      <td>High-performance 8K60 Vision AI</td>
+    </tr>
+    <tr>
+      <td><strong>Applications</strong></td>
+      <td colspan="4">High-quality smart AI cameras<br>Intelligent robot control and environmental perception<br>Edge AI computing servers<br>Industrial automation and smart manufacturing<br>Smart cities and security<br>Robot data acquisition</td>
+    </tr>
+    <tr>
+      <td><strong>CPU / OS</strong></td>
+      <td>5 nm dual-core Cortex-A76<br>Linux</td>
+      <td>5 nm dual-core Cortex-A76<br>Linux</td>
+      <td>5 nm dual-core Cortex-A76<br>Linux</td>
+      <td>4 nm quad-core Cortex-A73<br>Linux</td>
+    </tr>
+    <tr>
+      <td><strong>NPU</strong></td>
+      <td>6 TOPS INT8</td>
+      <td>32 TOPS INT8</td>
+      <td>12 TOPS INT8</td>
+      <td>48 TOPS INT8</td>
+    </tr>
+    <tr>
+      <td><strong>AI Models</strong></td>
+      <td colspan="4">Detection / Segmentation / Classification / Tracking / LSTM / LLM</td>
+    </tr>
+    <tr>
+      <td><strong>CMOS Sensors</strong></td>
+      <td>2 × 8 MP<br>Sony / OV / ON Semiconductor / SmartSens</td>
+      <td>3 × 8 MP<br>Sony / OV / ON Semiconductor / SmartSens</td>
+      <td>8 × 2 MP<br>Sony / OV / ON Semiconductor / SmartSens</td>
+      <td>1 × 8K30 + 3 × 4K30<br>Sony / OV / ON Semiconductor / SmartSens</td>
+    </tr>
+    <tr>
+      <td><strong>ISP</strong></td>
+      <td>Low-light and backlight processing<br>Distortion correction<br>EIS<br>Multi-camera stitching</td>
+      <td>Low-light and backlight processing<br>Distortion correction<br>EIS<br>Multi-camera stitching</td>
+      <td>8K30 HDR<br>LDC<br>Dewarping</td>
+      <td>8K60 HDR<br>LDC<br>Dewarping</td>
+    </tr>
+    <tr>
+      <td><strong>Video Codecs</strong></td>
+      <td>H.264 / H.265 / MJPEG</td>
+      <td>H.264 / H.265 / MJPEG</td>
+      <td>H.264 / H.265 / MJPEG</td>
+      <td>H.264 / H.265 / MJPEG</td>
+    </tr>
+    <tr>
+      <td><strong>DRAM</strong></td>
+      <td>High-performance LPDDR4x</td>
+      <td>High-performance LPDDR5x</td>
+      <td>High-performance LPDDR5x</td>
+      <td>High-performance LPDDR5x</td>
+    </tr>
+    <tr>
+      <td><strong>Storage</strong></td>
+      <td>256 GB eMMC<br>TF card expansion</td>
+      <td>256 GB eMMC<br>TF card expansion</td>
+      <td>256 GB eMMC<br>TF card expansion</td>
+      <td>256 GB eMMC<br>TF card expansion</td>
+    </tr>
+    <tr>
+      <td><strong>Network</strong></td>
+      <td>1 × Gigabit Ethernet</td>
+      <td>2 × Gigabit Ethernet</td>
+      <td>2 × Gigabit Ethernet</td>
+      <td>2 × Gigabit Ethernet</td>
+    </tr>
+    <tr>
+      <td><strong>Interfaces / Display</strong></td>
+      <td>USB 3.2 Host<br>USB 2.0 Debug</td>
+      <td>USB 3.2 Host<br>USB 2.0 Debug<br>PCIe 3.0<br>1 × HDMI 2.0a (4K30)</td>
+      <td>USB 3.2 Host<br>USB 2.0 Debug<br>PCIe 3.0<br>1 × HDMI 2.0a (4K30)</td>
+      <td>USB 3.2 Host<br>USB 2.0 Debug<br>PCIe 3.0<br>1 × HDMI 2.0a (4K30)</td>
+    </tr>
+    <tr>
+      <td><strong>Operating Temperature</strong></td>
+      <td>−25 °C to 85 °C</td>
+      <td>−25 °C to 85 °C</td>
+      <td>−25 °C to 85 °C</td>
+      <td>−25 °C to 85 °C</td>
+    </tr>
+    <tr>
+      <td><strong>Power Consumption</strong></td>
+      <td>&lt; 1 W at 6 TOPS</td>
+      <td>&lt; 8 W at 32 TOPS</td>
+      <td>&lt; 5 W at 12 TOPS</td>
+      <td>10 W at 32 TOPS</td>
+    </tr>
+    <tr>
+      <td><strong>Dimensions</strong></td>
+      <td>45 × 30 × 5 mm</td>
+      <td>60 × 30 × 3 mm</td>
+      <td>190 × 130 × 50 mm</td>
+      <td>100 × 130 × 50 mm</td>
+    </tr>
+    <tr>
+      <td><strong>Technical Support</strong></td>
+      <td colspan="4">Hardware design / Driver development / Sensor integration / ISP tuning / Algorithm development and support / Manufacturing</td>
+    </tr>
+  </tbody>
+</table>
 
 ---
 
 ## 1. Repository Overview
 
-This repository is maintained by **iOnevision** and provides resources for the company's EdgeAI development boards, including:
+This repository is maintained by **iOneVision** and provides resources for the company's EdgeAI development boards, including:
 
 - Product information;
 - Example applications and development guides;
@@ -27,16 +143,18 @@ The current flagship product is the **EdgeAI X1 Plus**.
 
 EdgeAI X1 Plus is a development board designed for intelligent video and edge-vision applications. It supports hardware-level real-time synchronized image acquisition, flexible high-quality ISP processing, efficient operators and AI inference, model-specific unstructured sparsity, video encoding and decoding, and high-bandwidth network transmission.
 
-Future iOnevision development boards will be added to this repository using a consistent product directory and documentation structure.
+The repository currently provides software resources for EdgeAI X1 Plus. Software resources for other platforms will be added progressively.
 
 ---
 
-## 2. Product List
+## 2. Repository Availability
 
-| Product | Positioning | Key Capabilities | Status | Documentation |
-| --- | --- | --- | --- | --- |
-| EdgeAI X1 Plus | EdgeAI intelligent-vision development board | Image acquisition, ISP processing, AI inference, video encoding/decoding, and network transmission | Primary maintained product | [View application examples](EdgeAI_X1_Plus/ai_examples/README_en.md) |
-| Future products | To be announced | To be added | Planned | To be added |
+| Product | Repository Status | Available Content |
+| --- | --- | --- |
+| EdgeAI X1 Plus | Actively maintained | AI examples, LCD example, SDK documentation, and release packages |
+| EdgeAI X3 | Product specifications available | Software resources to be added |
+| EdgeAI X10 | Product specifications available | Software resources to be added |
+| EdgeAI X30 | Product specifications available | Software resources to be added |
 
 ---
 
@@ -44,7 +162,7 @@ Future iOnevision development boards will be added to this repository using a co
 
 ### 3.1 Product Positioning
 
-EdgeAI X1 Plus is an intelligent-vision development board from iOnevision. It can be used as a development and validation platform for EdgeAI solutions.
+EdgeAI X1 Plus is an intelligent-vision development board from iOneVision. It can be used as a development and validation platform for EdgeAI solutions.
 
 The board features a modular design and is intended for applications such as:
 
@@ -56,6 +174,15 @@ The board features a modular design and is intended for applications such as:
 - Intelligent video analytics;
 - Video gateways;
 - Remote monitoring and network-video applications.
+
+> 📷 **[EdgeAI X1 Plus development board]**
+
+<p align="center">
+  <img src="doc/images/board-front.jpg"
+       alt="EdgeAI X1 Plus development board"
+       width="420"
+       height="720">
+</p>
 
 > 📷 **[EdgeAI X1 Plus application scenarios]**
 
@@ -238,8 +365,8 @@ Intellix-Robotics-EdgeAI-X-Solution/
 ├── doc/                  Shared documentation, images, and demo media
 │   ├── images/
 │   └── video/
-├── README_zh.md          Chinese repository overview
-├── README.md          English repository overview
+├── README.md             English repository overview
+├── README_zh-CN.md       Chinese repository overview
 └── LICENSE
 ```
 
@@ -306,6 +433,6 @@ For the licensing terms and usage restrictions of this repository, see:
 
 Some SDKs, toolchains, models, third-party libraries, or prebuilt files may be subject to separate license terms. Before use or redistribution, also review the license information in the corresponding directories or Release assets.
 
-## 11. Contact iOnevision
+## 11. Contact iOneVision
 
 Email: service_support@intellix-robotics.com

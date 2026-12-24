@@ -46,18 +46,21 @@ The following example assumes that the complete repository is located at:
 ```
 
 ```sh
-REPOSITORY_ROOT=/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution
+BOARD_ROOT=/sdcard/mmcblk0p7
+REPOSITORY_ROOT="$BOARD_ROOT/Intellix-Robotics-EdgeAI-X-Solution"
 AI_EXAMPLES_ROOT="$REPOSITORY_ROOT/EdgeAI_X1_Plus/ai_examples"
 MODEL_ROOT="$AI_EXAMPLES_ROOT/dual_sensors/yolo26s_pose_pose"
-STATE_ROOT=/sdcard/mmcblk0p7/intellix-edgeai-data
+STATE_ROOT="$BOARD_ROOT/intellix-edgeai-data"
 
-export REPOSITORY_ROOT AI_EXAMPLES_ROOT MODEL_ROOT STATE_ROOT
+export BOARD_ROOT REPOSITORY_ROOT AI_EXAMPLES_ROOT MODEL_ROOT STATE_ROOT
 ```
 
-If the repository is elsewhere, change `REPOSITORY_ROOT`. Verify the model directory:
+Set `BOARD_ROOT` to an existing runtime directory on the board. The startup script runs `init.sh` from this directory. Replace p7 in the example with the actual mount point, such as `/sdcard/mmcblk0p11`. Set `AI_EXAMPLES_ROOT` to the examples directory. If you copied `ai_examples` directly to that partition, set it to `"$BOARD_ROOT/ai_examples"`. `STATE_ROOT` holds recordings and logs and can point to another writable mounted volume.
+
+Check the runtime and model directories before starting:
 
 ```sh
-test -d "$MODEL_ROOT" && echo "model directory OK"
+test -d "$BOARD_ROOT" && test -d "$MODEL_ROOT" && echo "board and model directories OK"
 ```
 
 ### 3.3 Set Execute Permissions
@@ -84,6 +87,7 @@ find "$AI_EXAMPLES_ROOT/extensions/board_support/scripts" \
 If the board has just run a single-camera model, external video, face mosaic, or another function with a different video-memory configuration, stop it and reboot the board first. After logging in again, set the path variables from Section 3.2.
 
 ```sh
+BOARD_ROOT="$BOARD_ROOT" \
 AI_EXAMPLES_ROOT="$AI_EXAMPLES_ROOT" \
 STATE_ROOT="$STATE_ROOT" \
 sh "$AI_EXAMPLES_ROOT/extensions/run_dual_all.sh" \
@@ -178,12 +182,13 @@ The stop script ends both AI, RTSP, and loop-recording processes and finalizes t
 ```powershell
 New-Item -ItemType Directory -Force "E:\edgeai_records\yolo26s_pose_pose"
 
+$BoardStateRoot = "/sdcard/mmcblk0p7/intellix-edgeai-data"
 scp `
-  "root@10.0.0.2:/sdcard/mmcblk0p7/intellix-edgeai-data/recordings/dual/*.mp4" `
+  "root@10.0.0.2:${BoardStateRoot}/recordings/dual/*.mp4" `
   "E:\edgeai_records\yolo26s_pose_pose\"
 ```
 
-Replace the board IP address, user, or `STATE_ROOT` if they differ.
+Run `echo "$STATE_ROOT"` on the board and use the printed path for `$BoardStateRoot` in PowerShell. Replace the board IP address and SSH user if they differ from the example.
 
 ## 9. Adjustable Parameters
 

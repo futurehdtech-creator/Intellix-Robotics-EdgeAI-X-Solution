@@ -56,12 +56,14 @@ external_video/
 | :--- | :--- |
 | `run_ext.sh` | 外部视频统一运行入口 |
 | `prepare_external_video_efm_imx678.sh` | 准备IMX678和EFM输出链路 |
-| `status_external_video_efm.sh` | 只读检查EFM视频链路状态 |
+| `prepare_external_video_efm_virtual.sh` | 用 `ambds` 虚拟 VIN 准备 EFM 输出，支持 `--status` 检查 |
+| `status_external_video_efm.sh` | 只读检查 IMX678 模式的 EFM 链路 |
 | `stop_external_video_efm.sh` | 停止外部视频AI或完整EFM链路 |
 | `ext_video_efm/` | 模型、运行库、配置及基础文件 |
 | `ext_video_efm_patch/` | 当前外部视频处理程序及补充文件 |
 
 普通用户只需要使用外层统一脚本，不需要直接操作内部基础包和补充包。
+两种模式的 Lua 配置都位于相邻的 `ai_examples/extensions/` 目录，分别为 `ext_video_efm.lua`（IMX678）和 `ext_video_efm_virtual_1080p.lua`（虚拟 VIN）。复制到板卡时请保留该目录结构。
 
 ### 2.2 支持的模型
 
@@ -99,30 +101,26 @@ external_video/
 
 ### 3.2 设置路径
 
-以下示例假设完整仓库位于：
-
-```text
-/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution
-```
+下面以完整仓库和运行数据都位于 `/sdcard/mmcblk0p7` 为例。`STORAGE_MOUNT` 填实际存储挂载点，`AI_EXAMPLES_ROOT` 填实际示例目录。程序和数据可以分开存放。比如 `ai_examples` 直接复制到 p11 时，将这两项分别设为 `/sdcard/mmcblk0p11` 和 `"$STORAGE_MOUNT/ai_examples"`。重新登录板卡后请重新设置变量。
 
 ```sh
-REPOSITORY_ROOT=/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution
-AI_EXAMPLES_ROOT="$REPOSITORY_ROOT/EdgeAI_X1_Plus/ai_examples"
+STORAGE_MOUNT=/sdcard/mmcblk0p7
+AI_EXAMPLES_ROOT="$STORAGE_MOUNT/Intellix-Robotics-EdgeAI-X-Solution/EdgeAI_X1_Plus/ai_examples"
 EXTERNAL_VIDEO_ROOT="$AI_EXAMPLES_ROOT/external_video"
-STATE_ROOT=/sdcard/mmcblk0p7/intellix-edgeai-data
+STATE_ROOT="$STORAGE_MOUNT/intellix-edgeai-data"
 EXTERNAL_VIDEO_STATE="$STATE_ROOT/external_video"
 
-export REPOSITORY_ROOT AI_EXAMPLES_ROOT EXTERNAL_VIDEO_ROOT
-export STATE_ROOT EXTERNAL_VIDEO_STATE
-
-mkdir -p "$EXTERNAL_VIDEO_STATE"
+if ! awk -v p="$STORAGE_MOUNT" '$2 == p {found=1} END {exit !found}' /proc/mounts; then
+  echo "ERROR: $STORAGE_MOUNT is not mounted"
+elif test -d "$EXTERNAL_VIDEO_ROOT" && mkdir -p "$EXTERNAL_VIDEO_STATE"; then
+  export AI_EXAMPLES_ROOT EXTERNAL_VIDEO_ROOT STATE_ROOT EXTERNAL_VIDEO_STATE
+  echo "external video directory OK"
+else
+  echo "ERROR: 未找到程序目录，或无法在已挂载分区创建数据目录"
+fi
 ```
 
-如果仓库位于其他目录，只需修改 `REPOSITORY_ROOT`。检查目录：
-
-```sh
-test -d "$EXTERNAL_VIDEO_ROOT" && echo "external video directory OK"
-```
+确认显示 `external video directory OK` 后再继续。`STATE_ROOT` 必须是绝对路径，虚拟 VIN 脚本会用它保存 AAA 和 RTSP 服务日志。
 
 ### 3.3 设置执行权限
 
@@ -132,6 +130,7 @@ test -d "$EXTERNAL_VIDEO_ROOT" && echo "external video directory OK"
 chmod 755 \
   "$EXTERNAL_VIDEO_ROOT/run_ext.sh" \
   "$EXTERNAL_VIDEO_ROOT/prepare_external_video_efm_imx678.sh" \
+  "$EXTERNAL_VIDEO_ROOT/prepare_external_video_efm_virtual.sh" \
   "$EXTERNAL_VIDEO_ROOT/status_external_video_efm.sh" \
   "$EXTERNAL_VIDEO_ROOT/stop_external_video_efm.sh"
 
@@ -166,11 +165,13 @@ Base plugins load
 ### 4.1 使用开发板上的MP4文件
 
 ```sh
-INPUT=/sdcard/mmcblk0p7/video/dance.mp4
+INPUT="$STORAGE_MOUNT/video/dance.mp4"
 export INPUT
 
 test -f "$INPUT" && echo "input MP4 OK"
 ```
+
+如果 MP4 位于其他位置，请将 `INPUT` 改成板卡上的实际文件路径。
 
 建议首次测试使用常见的H.264编码MP4文件。
 
@@ -296,39 +297,35 @@ RTSP输入时，将 `--source "$INPUT"` 替换为：
 --rtsp-latency-ms 500
 ```
 
-`infer`模式执行AI推理，但不会把结果送入板端EFM视频输出。
+`infer` 模式执行 AI 推理，需要 IAV 已进入 PREVIEW 或 ENCODING，但不会把结果送入 EFM。若提示 `ea_env_open failed`，先按第 7 节准备板端视频链路再试。
 
-## 7. 准备EFM输出链路
+## 7. 准备 EFM 输出链路
 
-只有运行 `efm` 模式时才需要执行本章操作。该操作会重新配置当前IAV视频链路，执行前应停止单路、双路、人脸马赛克或其他EFM功能。
+以 root 执行。两种模式任选一种，都将把外部 MP4 或 RTSP 的 AI 处理结果送到一路 1080p EFM（stream 1），用 VLC 打开板卡的 `/stream2`。准备脚本会重新配置 IAV，先停止当前运行的单路、双路、人脸马赛克或其他 EFM 功能。切换模式时，先按第 10.2 节停止当前链路，再重启板卡。
 
-```sh
-AI_EXAMPLES_ROOT="$AI_EXAMPLES_ROOT" \
-"$EXTERNAL_VIDEO_ROOT/prepare_external_video_efm_imx678.sh" \
-  --takeover
-```
+### 7.1 接有 IMX678
 
-脚本会检查板端环境、初始化IMX678、启动3A服务、分配USR内存、准备4K VIN和1080p EFM流、启动RTSP服务并检查EFM stream 1。
-
-正常完成后应显示：
-
-```text
-READY: external-video EFM chain prepared successfully.
-```
-
-查看状态：
+开发板需连接 IMX678。脚本会初始化 4K VIN 和 1080p EFM、分配 USR 内存并启动 RTSP 服务。
 
 ```sh
-AI_EXAMPLES_ROOT="$AI_EXAMPLES_ROOT" \
-"$EXTERNAL_VIDEO_ROOT/status_external_video_efm.sh"
+"$EXTERNAL_VIDEO_ROOT/prepare_external_video_efm_imx678.sh" --takeover &&
+  "$EXTERNAL_VIDEO_ROOT/status_external_video_efm.sh"
 ```
 
-只有出现以下结果后才继续：
+### 7.2 无实体 sensor（虚拟 VIN）
 
-```text
-candidate_1080p_efm=yes
-READY=yes
+固件需提供支持虚拟 VIN 的 `ambds` 模块。若要从 IMX678 模式切换，关机后断开 sensor，再开机并重新设置第 3.2 节变量。
+
+```sh
+"$EXTERNAL_VIDEO_ROOT/prepare_external_video_efm_virtual.sh" --takeover &&
+  "$EXTERNAL_VIDEO_ROOT/prepare_external_video_efm_virtual.sh" --status
 ```
+
+虚拟 VIN 负责让 IAV 进入预览，实际画面来自外部视频。准备脚本启动的 AAA 和 RTSP 服务日志位于 `$STATE_ROOT/external_video/`。
+
+### 7.3 确认就绪
+
+状态输出应包含 `candidate_1080p_efm=yes` 和 `READY=yes`。第一帧送入前 stream 1 可能显示 `STARTING`。链路就绪后，两种模式都继续第 8 节。
 
 ## 8. 运行EFM模式
 
@@ -506,13 +503,7 @@ printf 'RTSP_INPUT=<%s>\n' "$RTSP_INPUT"
 
 ### 12.3 提示 `ea_env_open failed`
 
-检查链路：
-
-```sh
-"$EXTERNAL_VIDEO_ROOT/status_external_video_efm.sh"
-```
-
-如果显示 `READY=no`，停止其他视频功能，必要时重启板卡，然后重新执行EFM准备脚本。
+按第 7 节中所选模式运行对应的状态检查。若检查失败，先处理报错，必要时重启板卡并按所选模式重新准备链路。
 
 ### 12.4 存储空间不足
 
@@ -537,7 +528,8 @@ du -sh "$EXTERNAL_VIDEO_STATE"
 | :--- | :--- |
 | `run_ext.sh` | 外部视频统一入口 |
 | `prepare_external_video_efm_imx678.sh` | 准备IMX678与EFM链路 |
-| `status_external_video_efm.sh` | 只读检查EFM链路 |
+| `prepare_external_video_efm_virtual.sh` | 用 `ambds` 虚拟 VIN 准备 EFM 输出，支持 `--status` 检查 |
+| `status_external_video_efm.sh` | 只读检查 IMX678 模式的 EFM 链路 |
 | `stop_external_video_efm.sh` | 停止AI或完整EFM链路 |
 | `ext_video_efm/manifest.json` | 基础模型和运行环境信息 |
 | `ext_video_efm_patch/manifest.json` | 当前程序版本和验证信息 |

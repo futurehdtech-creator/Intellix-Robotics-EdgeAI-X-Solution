@@ -56,12 +56,14 @@ external_video/
 | :--- | :--- |
 | `run_ext.sh` | External video unified operation entrance |
 | `prepare_external_video_efm_imx678.sh` | Prepare IMX678 and EFM output links |
-| `status_external_video_efm.sh` | Read-only check of EFM video-pipeline status |
+| `prepare_external_video_efm_virtual.sh` | Prepare EFM with `ambds` virtual VIN. Use `--status` to check readiness. |
+| `status_external_video_efm.sh` | Check the EFM pipeline in IMX678 mode |
 | `stop_external_video_efm.sh` | Stop external video AI or full EFM link |
 | `ext_video_efm/` | Model, runtime library, configuration and basic files |
 | `ext_video_efm_patch/` | Current external video processing programs and supplementary documentation |
 
 Ordinary users only need to use the outer unified script and do not need to directly operate the internal basic package and supplementary package.
+The Lua configurations are in the adjacent `ai_examples/extensions/` directory: `ext_video_efm.lua` for IMX678 and `ext_video_efm_virtual_1080p.lua` for virtual VIN. Preserve this directory layout when copying the examples to the board.
 
 ### 2.2 Supported models
 
@@ -99,30 +101,26 @@ When using RTSP input, you also need a device or computer that can provide RTSP 
 
 ### 3.2 Set path
 
-The following examples assume the full repository is located at:
-
-```text
-/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution
-```
+This example puts the full repository and runtime data on `/sdcard/mmcblk0p7`. Set `STORAGE_MOUNT` to the actual data mount point and `AI_EXAMPLES_ROOT` to the actual examples directory. They can be on separate volumes. If you copied `ai_examples` directly to p11, set them to `/sdcard/mmcblk0p11` and `"$STORAGE_MOUNT/ai_examples"`, respectively. Set these variables again after logging back in to the board.
 
 ```sh
-REPOSITORY_ROOT=/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution
-AI_EXAMPLES_ROOT="$REPOSITORY_ROOT/EdgeAI_X1_Plus/ai_examples"
+STORAGE_MOUNT=/sdcard/mmcblk0p7
+AI_EXAMPLES_ROOT="$STORAGE_MOUNT/Intellix-Robotics-EdgeAI-X-Solution/EdgeAI_X1_Plus/ai_examples"
 EXTERNAL_VIDEO_ROOT="$AI_EXAMPLES_ROOT/external_video"
-STATE_ROOT=/sdcard/mmcblk0p7/intellix-edgeai-data
+STATE_ROOT="$STORAGE_MOUNT/intellix-edgeai-data"
 EXTERNAL_VIDEO_STATE="$STATE_ROOT/external_video"
 
-export REPOSITORY_ROOT AI_EXAMPLES_ROOT EXTERNAL_VIDEO_ROOT
-export STATE_ROOT EXTERNAL_VIDEO_STATE
-
-mkdir -p "$EXTERNAL_VIDEO_STATE"
+if ! awk -v p="$STORAGE_MOUNT" '$2 == p {found=1} END {exit !found}' /proc/mounts; then
+  echo "ERROR: $STORAGE_MOUNT is not mounted"
+elif test -d "$EXTERNAL_VIDEO_ROOT" && mkdir -p "$EXTERNAL_VIDEO_STATE"; then
+  export AI_EXAMPLES_ROOT EXTERNAL_VIDEO_ROOT STATE_ROOT EXTERNAL_VIDEO_STATE
+  echo "external video directory OK"
+else
+  echo "ERROR: Examples directory missing or cannot create data directory on the mounted volume"
+fi
 ```
 
-If the warehouse is located in another directory, just modify`REPOSITORY_ROOT`.
-
-```sh
-test -d "$EXTERNAL_VIDEO_ROOT" && echo "external video directory OK"
-```
+Continue after `external video directory OK` appears. `STATE_ROOT` must be an absolute path. The virtual VIN script uses it for AAA and RTSP service logs.
 
 ### 3.3 Set execution permissions
 
@@ -132,6 +130,7 @@ Run after the first clone, copy, extraction, or file replacement:
 chmod 755 \
   "$EXTERNAL_VIDEO_ROOT/run_ext.sh" \
   "$EXTERNAL_VIDEO_ROOT/prepare_external_video_efm_imx678.sh" \
+  "$EXTERNAL_VIDEO_ROOT/prepare_external_video_efm_virtual.sh" \
   "$EXTERNAL_VIDEO_ROOT/status_external_video_efm.sh" \
   "$EXTERNAL_VIDEO_ROOT/stop_external_video_efm.sh"
 
@@ -166,11 +165,13 @@ Base plugins load
 ### 4.1 Using MP4 files on the development board
 
 ```sh
-INPUT=/sdcard/mmcblk0p7/video/dance.mp4
+INPUT="$STORAGE_MOUNT/video/dance.mp4"
 export INPUT
 
 test -f "$INPUT" && echo "input MP4 OK"
 ```
+
+If the MP4 is stored elsewhere, set `INPUT` to its actual path on the board.
 
 It is recommended to use common H.264 encoded MP4 files for the first test.
 
@@ -296,39 +297,35 @@ For RTSP input, replace`--source "$INPUT"`with:
 --rtsp-latency-ms 500
 ```
 
-`infer`mode performs AI inference, but does not send the results to the board-side EFM video output.
+`infer` mode requires IAV to be in PREVIEW or ENCODING and performs AI inference without EFM output. If you see `ea_env_open failed`, prepare the board video pipeline in Section 7 and retry.
 
-## 7. Prepare EFM output link
+## 7. Prepare EFM output
 
-The operations in this chapter are only required when running in`efm`mode.
+Run as root and choose one of the two modes. Both send AI-processed frames from the external MP4 or RTSP input to a single 1080p EFM stream (stream 1), available in VLC at the board's `/stream2` endpoint. Preparation reconfigures IAV, so stop any single-camera, dual-camera, face mosaic, or other EFM pipeline first. When switching modes, stop the current pipeline as described in Section 10.2 and reboot the board.
 
-```sh
-AI_EXAMPLES_ROOT="$AI_EXAMPLES_ROOT" \
-"$EXTERNAL_VIDEO_ROOT/prepare_external_video_efm_imx678.sh" \
-  --takeover
-```
+### 7.1 With an IMX678 sensor
 
-The script will check the board environment, initialize IMX678, start 3A service, allocate USR memory, prepare 4K VIN and 1080p EFM stream, start RTSP service and check EFM stream 1.
-
-After normal completion it should display:
-
-```text
-READY: external-video EFM chain prepared successfully.
-```
-
-View status:
+Connect an IMX678 sensor to the board. The script initializes the 4K VIN and 1080p EFM paths, allocates USR memory, and starts the RTSP server.
 
 ```sh
-AI_EXAMPLES_ROOT="$AI_EXAMPLES_ROOT" \
-"$EXTERNAL_VIDEO_ROOT/status_external_video_efm.sh"
+"$EXTERNAL_VIDEO_ROOT/prepare_external_video_efm_imx678.sh" --takeover &&
+  "$EXTERNAL_VIDEO_ROOT/status_external_video_efm.sh"
 ```
 
-Proceed only if the following results occur:
+### 7.2 Without a physical sensor (virtual VIN)
 
-```text
-candidate_1080p_efm=yes
-READY=yes
+The board firmware must provide the `ambds` module with virtual VIN support. To switch from IMX678 mode, power down the board, disconnect the sensor, power up, and set the variables in Section 3.2 again.
+
+```sh
+"$EXTERNAL_VIDEO_ROOT/prepare_external_video_efm_virtual.sh" --takeover &&
+  "$EXTERNAL_VIDEO_ROOT/prepare_external_video_efm_virtual.sh" --status
 ```
+
+The virtual VIN brings IAV into preview. The external source supplies the actual video frames. The preparation script writes logs for the AAA and RTSP services it starts under `$STATE_ROOT/external_video/`.
+
+### 7.3 Verify readiness
+
+Check for `candidate_1080p_efm=yes` and `READY=yes`. Stream 1 may show `STARTING` before the first frame arrives. Once ready, continue to Section 8 for either mode.
 
 ## 8. Run EFM mode
 
@@ -506,13 +503,7 @@ Confirm that the corresponding variable is not an empty string.
 
 ### 12.3 Tips`ea_env_open failed`
 
-Check the link:
-
-```sh
-"$EXTERNAL_VIDEO_ROOT/status_external_video_efm.sh"
-```
-
-If `READY=no` is displayed, stop other video functions, reboot the board if necessary, and run the EFM preparation script again.
+Run the status command for your chosen mode in Section 7. If the check fails, address the reported error, reboot if needed, and prepare the pipeline again using the same mode.
 
 ### 12.4 Insufficient storage space
 
@@ -537,7 +528,8 @@ Confirm that`processed=30`has appeared in the log, the EFM status is`READY=yes`,
 | :--- | :--- |
 | `run_ext.sh` | External video unified entrance |
 | `prepare_external_video_efm_imx678.sh` | Prepare IMX678 and EFM link |
-| `status_external_video_efm.sh` | Read only check EFM link |
+| `prepare_external_video_efm_virtual.sh` | Prepare EFM with `ambds` virtual VIN. Use `--status` to check readiness. |
+| `status_external_video_efm.sh` | Check the EFM pipeline in IMX678 mode |
 | `stop_external_video_efm.sh` | Stop AI or full EFM link |
 | `ext_video_efm/manifest.json` | Basic model and operating environment information |
 | `ext_video_efm_patch/manifest.json` | Current program version and verification information |

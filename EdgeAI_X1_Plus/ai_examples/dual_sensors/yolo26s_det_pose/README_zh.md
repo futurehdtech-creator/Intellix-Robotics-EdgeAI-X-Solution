@@ -46,18 +46,21 @@ extensions/run_dual_all.sh
 ```
 
 ```sh
-REPOSITORY_ROOT=/sdcard/mmcblk0p7/Intellix-Robotics-EdgeAI-X-Solution
+BOARD_ROOT=/sdcard/mmcblk0p7
+REPOSITORY_ROOT="$BOARD_ROOT/Intellix-Robotics-EdgeAI-X-Solution"
 AI_EXAMPLES_ROOT="$REPOSITORY_ROOT/EdgeAI_X1_Plus/ai_examples"
 MODEL_ROOT="$AI_EXAMPLES_ROOT/dual_sensors/yolo26s_det_pose"
-STATE_ROOT=/sdcard/mmcblk0p7/intellix-edgeai-data
+STATE_ROOT="$BOARD_ROOT/intellix-edgeai-data"
 
-export REPOSITORY_ROOT AI_EXAMPLES_ROOT MODEL_ROOT STATE_ROOT
+export BOARD_ROOT REPOSITORY_ROOT AI_EXAMPLES_ROOT MODEL_ROOT STATE_ROOT
 ```
 
-如果仓库位于其他目录，请修改 `REPOSITORY_ROOT`。检查模型目录：
+请将 `BOARD_ROOT` 设为板卡上实际存在的运行目录，启动脚本会在该目录下执行 `init.sh`。示例中的 p7 可以换成实际挂载点，例如 `/sdcard/mmcblk0p11`。`AI_EXAMPLES_ROOT` 指程序目录，如果将 `ai_examples` 直接复制到该分区，可设为 `"$BOARD_ROOT/ai_examples"`。`STATE_ROOT` 指录像和日志目录，可指定到其他可写的已挂载分区。
+
+启动前检查运行目录和模型目录：
 
 ```sh
-test -d "$MODEL_ROOT" && echo "model directory OK"
+test -d "$BOARD_ROOT" && test -d "$MODEL_ROOT" && echo "board and model directories OK"
 ```
 
 ### 3.3 设置执行权限
@@ -84,6 +87,7 @@ find "$AI_EXAMPLES_ROOT/extensions/board_support/scripts" \
 如果板卡刚运行过单路模型、外部视频、人脸马赛克或其他视频内存配置不同的功能，建议先停止原功能并重启板卡。重新登录后，再设置第3.2节中的路径变量。
 
 ```sh
+BOARD_ROOT="$BOARD_ROOT" \
 AI_EXAMPLES_ROOT="$AI_EXAMPLES_ROOT" \
 STATE_ROOT="$STATE_ROOT" \
 sh "$AI_EXAMPLES_ROOT/extensions/run_dual_all.sh" \
@@ -178,12 +182,13 @@ sh "$AI_EXAMPLES_ROOT/extensions/stop_dual_all.sh"
 ```powershell
 New-Item -ItemType Directory -Force "E:\edgeai_records\yolo26s_det_pose"
 
+$BoardStateRoot = "/sdcard/mmcblk0p7/intellix-edgeai-data"
 scp `
-  "root@10.0.0.2:/sdcard/mmcblk0p7/intellix-edgeai-data/recordings/dual/*.mp4" `
+  "root@10.0.0.2:${BoardStateRoot}/recordings/dual/*.mp4" `
   "E:\edgeai_records\yolo26s_det_pose\"
 ```
 
-如果板卡IP、用户或 `STATE_ROOT` 不同，请替换为实际值。
+在板卡上执行 `echo "$STATE_ROOT"`，将输出填入 PowerShell 的 `$BoardStateRoot`。板卡 IP 或 SSH 用户与示例不同时，也要替换。
 
 ## 9. 可调参数
 
